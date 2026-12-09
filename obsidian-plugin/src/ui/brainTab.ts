@@ -1,0 +1,142 @@
+import { Component, MarkdownRenderer } from "obsidian";
+import type GravityPlugin from "../main";
+import { BRAIN_CHAR_BUDGET } from "../memory/vaultBootstrap";
+
+export class BrainTab {
+  private container: HTMLElement;
+  private plugin: GravityPlugin;
+  private parentComponent: Component;
+
+  constructor(container: HTMLElement, plugin: GravityPlugin, parentComponent: Component) {
+    this.container = container;
+    this.plugin = plugin;
+    this.parentComponent = parentComponent;
+  }
+
+  render(): void {
+    this.container.empty();
+    this.container.addClass("gravity-brain-tab");
+
+    const actionsRow = this.container.createDiv({ cls: "gravity-brain-actions" });
+    const synthBtn = actionsRow.createEl("button", {
+      cls: "mod-cta",
+      text: "Run Synthesis",
+    });
+    synthBtn.addEventListener("click", () => void this.plugin.runSynthesisWithNotice());
+
+    const linksTplBtn = actionsRow.createEl("button", {
+      text: "Links & Templates",
+    });
+    linksTplBtn.addEventListener("click", () =>
+      void this.plugin.runSynthesisWithNotice(
+        "Focus specifically on proposing reusable Obsidian templates (create-template under Templates/) for recurring note patterns and weaving high-value inline [[wikilinks]] and reciprocal backlinks (## Related or inline links) across related notes."
+      )
+    );
+
+    const evolveBtn = actionsRow.createEl("button", {
+      text: "Run Evolution",
+    });
+    evolveBtn.addEventListener("click", () => void this.plugin.runEvolutionWithNotice());
+
+    const { events } = this.plugin.journal.readUnprocessedEvents();
+    const feedback = this.plugin.memory.readRecentFeedback(10);
+    const brainText = this.plugin.memory.readBrain();
+    const brainChars = brainText.length;
+
+    // Telemetry & Budget summary cards
+    const statsGrid = this.container.createDiv({ cls: "gravity-stats-grid" });
+    this.addStat(statsGrid, "Unprocessed events", String(events.length));
+    this.addStat(statsGrid, "Feedback signals", String(feedback.length));
+    this.addStat(statsGrid, "Brain budget", `${brainChars} / ${BRAIN_CHAR_BUDGET}`);
+
+    // Live Vault Shape insight callout
+    const shape = this.plugin.memory.readVaultShapeInsight();
+    if (shape?.insight) {
+      const shapeCard = this.container.createDiv({ cls: "gravity-shape-card" });
+      shapeCard.createEl("div", { cls: "gravity-shape-label", text: "Emerging Vault Shape" });
+      shapeCard.createEl("div", { cls: "gravity-shape-text", text: shape.insight });
+    }
+
+    // Brain preview
+    const brainSection = this.container.createDiv({ cls: "gravity-brain-section" });
+    const brainHeader = brainSection.createDiv({ cls: "gravity-section-header" });
+    brainHeader.createEl("h4", { text: "Living Brain" });
+    if (this.plugin.memory.hasBrainFile()) {
+      const openBtn = brainHeader.createEl("button", {
+        cls: "gravity-btn-subtle",
+        text: "Open note",
+      });
+      openBtn.addEventListener("click", () => {
+        void this.plugin.app.workspace.openLinkText(
+          this.plugin.memory.getBrainVaultRelPath(),
+          "",
+          false
+        );
+      });
+    }
+
+    if (!brainText) {
+      brainSection.createEl("p", {
+        cls: "gravity-muted",
+        text: "Zero-folder state active: no `_gravity/brain.md` has been created yet. It will appear automatically once Gravity learns from your notes or feedback.",
+      });
+    } else {
+      const preview = brainSection.createDiv({ cls: "gravity-brain-preview" });
+      void MarkdownRenderer.render(
+        this.plugin.app,
+        brainText,
+        preview,
+        this.plugin.memory.getBrainVaultRelPath(),
+        this.parentComponent
+      );
+    }
+
+    // Playbooks
+    const playbooks = this.plugin.memory.listPlaybooks();
+    const playbooksSec = this.container.createDiv({ cls: "gravity-brain-section" });
+    playbooksSec.createEl("h4", { text: `Active Playbooks (${playbooks.length})` });
+    if (playbooks.length === 0) {
+      playbooksSec.createEl("p", {
+        cls: "gravity-muted",
+        text: "No playbooks yet. As repeatable workflows emerge, Gravity will propose focused playbooks for your approval.",
+      });
+    } else {
+      const ul = playbooksSec.createEl("ul", { cls: "gravity-link-list" });
+      for (const pb of playbooks) {
+        const li = ul.createEl("li");
+        const a = li.createEl("a", { text: pb.name });
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          void this.plugin.app.workspace.openLinkText(pb.relPath, "", false);
+        });
+      }
+    }
+
+    // Recent Digests
+    const digests = this.plugin.memory.listDigests().slice(0, 7);
+    const digestsSec = this.container.createDiv({ cls: "gravity-brain-section" });
+    digestsSec.createEl("h4", { text: `Recent Digests (${digests.length})` });
+    if (digests.length === 0) {
+      digestsSec.createEl("p", {
+        cls: "gravity-muted",
+        text: "No synthesis digests yet.",
+      });
+    } else {
+      const ul = digestsSec.createEl("ul", { cls: "gravity-link-list" });
+      for (const d of digests) {
+        const li = ul.createEl("li");
+        const a = li.createEl("a", { text: d.name });
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          void this.plugin.app.workspace.openLinkText(d.relPath, "", false);
+        });
+      }
+    }
+  }
+
+  private addStat(parent: HTMLElement, label: string, value: string): void {
+    const card = parent.createDiv({ cls: "gravity-stat-card" });
+    card.createEl("div", { cls: "gravity-stat-value", text: value });
+    card.createEl("div", { cls: "gravity-stat-label", text: label });
+  }
+}

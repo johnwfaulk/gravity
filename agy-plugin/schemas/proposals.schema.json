@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GravitySynthesisResult",
+  "type": "object",
+  "required": ["summary", "vaultShapeInsight", "digestMarkdown", "proposals", "memoryUpdates"],
+  "additionalProperties": false,
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "One-sentence summary of what was observed and proposed."
+    },
+    "vaultShapeInsight": {
+      "type": "string",
+      "description": "Plain-English note telling the user what architecture or hybrid pattern their vault is naturally shaping into (e.g., 'Shaping up as a hybrid of Emergent Topic Clusters + Chronological Meetings with flat standalone notes')."
+    },
+    "digestMarkdown": {
+      "type": "string",
+      "description": "Markdown digest of recent vault activity, emerging clusters, open questions, and gaps."
+    },
+    "memoryUpdates": {
+      "type": "array",
+      "description": "Governed memory updates for _gravity/brain.md.",
+      "items": {
+        "type": "object",
+        "required": ["action", "section", "text", "origin"],
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["accept", "contest", "revoke", "resolve"]
+          },
+          "section": {
+            "type": "string",
+            "enum": ["user_model", "emerging_taxonomy", "active_focus"]
+          },
+          "text": { "type": "string" },
+          "replaces": { "type": "string" },
+          "sourceNote": { "type": "string" },
+          "origin": {
+            "type": "string",
+            "enum": ["user_explicit", "user_edit", "vault_note"]
+          }
+        }
+      }
+    },
+    "proposals": {
+      "type": "array",
+      "description": "Reviewable vault or playbook proposals awaiting user approval.",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "title", "rationale", "confidence", "targetPath", "operation"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string" },
+          "type": {
+            "type": "string",
+            "enum": [
+              "add-links",
+              "update-frontmatter",
+              "append-section",
+              "replace-text",
+              "create-folder-and-move",
+              "create-moc",
+              "create-template",
+              "update-playbook"
+            ]
+          },
+          "title": { "type": "string" },
+          "rationale": { "type": "string" },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "targetPath": { "type": "string" },
+          "operation": {
+            "type": "object",
+            "required": ["kind"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["append", "replace", "frontmatter", "create", "move"]
+              },
+              "search": { "type": "string" },
+              "content": { "type": "string" },
+              "destinationPath": { "type": "string" },
+              "frontmatterPatch": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

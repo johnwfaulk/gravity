@@ -1,0 +1,116 @@
+export type SynthesisMode = "manual" | "hourly" | "daily";
+export type EffortLevel = "low" | "medium" | "high";
+
+export interface GravitySettings {
+  agyPath: string;
+  model: string;
+  effort: EffortLevel;
+  agentFolder: string;
+  synthesisMode: SynthesisMode;
+  ignoredFolders: string[];
+  enableGitVersioning: boolean;
+  schemaPathOverride: string;
+}
+
+export const DEFAULT_SETTINGS: GravitySettings = {
+  agyPath: "/Users/johnwfaulk/.local/bin/agy",
+  model: "",
+  effort: "medium",
+  agentFolder: "_gravity",
+  synthesisMode: "manual",
+  ignoredFolders: [".obsidian", ".trash", "_gravity"],
+  enableGitVersioning: false,
+  schemaPathOverride: "",
+};
+
+export type ProposalType =
+  | "add-links"
+  | "update-frontmatter"
+  | "append-section"
+  | "replace-text"
+  | "create-folder-and-move"
+  | "create-moc"
+  | "create-template"
+  | "update-playbook";
+
+export type ProposalOperationKind =
+  | "append"
+  | "replace"
+  | "frontmatter"
+  | "create"
+  | "move";
+
+export interface ProposalOperation {
+  kind: ProposalOperationKind;
+  search?: string;
+  content?: string;
+  destinationPath?: string;
+  frontmatterPatch?: Record<string, unknown>;
+}
+
+export type ProposalStatus = "pending" | "approved" | "edited" | "rejected" | "failed";
+
+export interface Proposal {
+  id: string;
+  type: ProposalType;
+  title: string;
+  rationale: string;
+  confidence: number;
+  targetPath: string;
+  operation: ProposalOperation;
+  status: ProposalStatus;
+  createdAt: string;
+  resolvedAt?: string;
+  rejectionReason?: string;
+  editedContent?: string;
+}
+
+export interface MemoryUpdate {
+  action: "accept" | "contest" | "revoke" | "resolve";
+  section: "user_model" | "emerging_taxonomy" | "active_focus";
+  text: string;
+  replaces?: string;
+  sourceNote?: string;
+  origin: "user_explicit" | "user_edit" | "vault_note";
+}
+
+export interface SynthesisResult {
+  summary: string;
+  vaultShapeInsight?: string;
+  digestMarkdown: string;
+  memoryUpdates: MemoryUpdate[];
+  proposals: Array<Omit<Proposal, "status" | "createdAt">>;
+}
+
+export interface VaultEventRecord {
+  ts: string;
+  kind: "create" | "modify" | "rename" | "delete";
+  path: string;
+  oldPath?: string;
+}
+
+export interface FeedbackRecord {
+  ts: string;
+  proposalId: string;
+  proposalType: ProposalType;
+  targetPath: string;
+  title: string;
+  outcome: "approved" | "edited" | "rejected";
+  reason?: string;
+  proposedSnippet?: string;
+  appliedSnippet?: string;
+}
+
+export type AgyStreamEvent =
+  | { type: "init"; conversationId: string; cwd?: string }
+  | { type: "delta"; text: string; stepIndex?: number }
+  | { type: "status"; stepType: string; state: string; stepIndex?: number }
+  | {
+      type: "result";
+      conversationId: string;
+      status: "SUCCESS" | "ERROR";
+      response: string;
+      error?: string;
+      durationSeconds?: number;
+    }
+  | { type: "error"; message: string };

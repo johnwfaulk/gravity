@@ -1,0 +1,136 @@
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import type GravityPlugin from "./main";
+import type { EffortLevel, SynthesisMode } from "./types";
+
+export class GravitySettingTab extends PluginSettingTab {
+  plugin: GravityPlugin;
+
+  constructor(app: App, plugin: GravityPlugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+
+  display(): void {
+    const { containerEl } = this;
+    containerEl.empty();
+
+    containerEl.createEl("h2", { text: "Gravity Agent Settings" });
+    containerEl.createEl("p", {
+      text: "Gravity runs natively in whichever Obsidian vault you open—starting with zero upfront folders and evolving organically as you write.",
+      cls: "setting-item-description",
+    });
+
+    new Setting(containerEl)
+      .setName("Antigravity CLI path")
+      .setDesc("Absolute path to the `agy` binary (Obsidian on macOS often omits ~/.local/bin from PATH).")
+      .addText((text) =>
+        text
+          .setPlaceholder("/Users/you/.local/bin/agy")
+          .setValue(this.plugin.settings.agyPath)
+          .onChange(async (value) => {
+            this.plugin.settings.agyPath = value.trim() || "agy";
+            await this.plugin.saveSettings();
+          })
+      )
+      .addButton((btn) =>
+        btn.setButtonText("Test").onClick(async () => {
+          btn.setDisabled(true);
+          btn.setButtonText("Checking...");
+          try {
+            const version = await this.plugin.bridge.testConnection();
+            new Notice(`Gravity connected to agy ${version}`);
+          } catch (err) {
+            new Notice(`agy check failed: ${err instanceof Error ? err.message : String(err)}`);
+          } finally {
+            btn.setDisabled(false);
+            btn.setButtonText("Test");
+          }
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Model override (optional)")
+      .setDesc("Leave blank to use your default Antigravity CLI model.")
+      .addText((text) =>
+        text
+          .setPlaceholder("Default agy model")
+          .setValue(this.plugin.settings.model)
+          .onChange(async (value) => {
+            this.plugin.settings.model = value.trim();
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Reasoning effort")
+      .setDesc("Effort level passed to `agy --effort`.")
+      .addDropdown((drop) =>
+        drop
+          .addOption("low", "Low (fastest)")
+          .addOption("medium", "Medium (balanced)")
+          .addOption("high", "High (deepest)")
+          .setValue(this.plugin.settings.effort)
+          .onChange(async (value) => {
+            this.plugin.settings.effort = value as EffortLevel;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Agent folder name")
+      .setDesc("Created lazily only once Gravity learns something worth saving (zero-folder start).")
+      .addText((text) =>
+        text
+          .setPlaceholder("_gravity")
+          .setValue(this.plugin.settings.agentFolder)
+          .onChange(async (value) => {
+            this.plugin.settings.agentFolder = value.trim() || "_gravity";
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Background synthesis cadence")
+      .setDesc("Controls how often sleep-time consolidation runs when new vault changes accumulate.")
+      .addDropdown((drop) =>
+        drop
+          .addOption("manual", "Manual only")
+          .addOption("hourly", "Hourly (when changes exist)")
+          .addOption("daily", "Daily (when changes exist)")
+          .setValue(this.plugin.settings.synthesisMode)
+          .onChange(async (value) => {
+            this.plugin.settings.synthesisMode = value as SynthesisMode;
+            await this.plugin.saveSettings();
+            this.plugin.scheduler.reschedule();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Ignored folders")
+      .setDesc("Comma-separated folder prefixes ignored by the event journal and synthesis.")
+      .addText((text) =>
+        text
+          .setPlaceholder(".obsidian, .trash, _gravity")
+          .setValue(this.plugin.settings.ignoredFolders.join(", "))
+          .onChange(async (value) => {
+            this.plugin.settings.ignoredFolders = value
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Git-version agent memory")
+      .setDesc("Automatically commit `_gravity/` updates if `_gravity/` is initialized as a Git repo.")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.enableGitVersioning)
+          .onChange(async (value) => {
+            this.plugin.settings.enableGitVersioning = value;
+            await this.plugin.saveSettings();
+          })
+      );
+  }
+}

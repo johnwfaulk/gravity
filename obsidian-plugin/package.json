@@ -1,0 +1,20 @@
+{
+  "name": "gravity-agent",
+  "version": "0.1.0",
+  "description": "Self-evolving Obsidian plugin powered by Antigravity",
+  "main": "dist/main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "builtin-modules": "^4.0.0",
+    "esbuild": "^0.24.2",
+    "obsidian": "^1.7.7",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

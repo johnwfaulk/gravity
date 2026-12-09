@@ -1,0 +1,11 @@
+{
+  "name": "gravity-obsidian",
+  "displayName": "Gravity Obsidian Agent",
+  "version": "0.1.0",
+  "description": "Self-evolving, vault-agnostic Obsidian agent backend for Antigravity. Starts with zero required folders, observes vault changes, synthesizes digests and link-safe structural proposals, and evolves bounded memory, taxonomy, and playbooks from user feedback.",
+  "suggestedPrompts": [
+    "Synthesize my recent vault notes and propose useful links, tags, or folder groupings",
+    "Evolve Gravity's memory, emerging taxonomy, and playbooks from recent feedback",
+    "Search across my vault, Gravity memory, and past sessions for related ideas"
+  ]
+}

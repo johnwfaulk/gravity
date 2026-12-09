@@ -1,0 +1,180 @@
+import { Notice } from "obsidian";
+import type GravityPlugin from "../main";
+import type { Proposal } from "../types";
+
+export class ProposalsTab {
+  private container: HTMLElement;
+  private plugin: GravityPlugin;
+  private showResolved = false;
+
+  constructor(container: HTMLElement, plugin: GravityPlugin) {
+    this.container = container;
+    this.plugin = plugin;
+  }
+
+  render(): void {
+    this.container.empty();
+    this.container.addClass("gravity-proposals-tab");
+
+    const all = this.plugin.proposals.listAll();
+    const pending = all.filter((p) => p.status === "pending");
+    const visible = this.showResolved ? all : pending;
+
+    const header = this.container.createDiv({ cls: "gravity-section-header" });
+    header.createEl("span", {
+      text: `${pending.length} pending proposal${pending.length === 1 ? "" : "s"}`,
+      cls: "gravity-count-label",
+    });
+
+    const controls = header.createDiv({ cls: "gravity-header-actions" });
+    const toggleBtn = controls.createEl("button", {
+      cls: "gravity-btn-subtle",
+      text: this.showResolved ? "Pending only" : "Show history",
+    });
+    toggleBtn.addEventListener("click", () => {
+      this.showResolved = !this.showResolved;
+      this.render();
+    });
+
+    const synthBtn = controls.createEl("button", {
+      cls: "mod-cta",
+      text: "Synthesize",
+    });
+    synthBtn.addEventListener("click", () => void this.plugin.runSynthesisWithNotice());
+
+    if (visible.length === 0) {
+      const empty = this.container.createDiv({ cls: "gravity-empty-state" });
+      empty.createEl("h4", { text: "No pending proposals" });
+      empty.createEl("p", {
+        text: "Gravity never silently modifies your notes. Run Synthesis after writing a few notes to review suggested links, emergent folders, or playbooks.",
+      });
+      return;
+    }
+
+    const listEl = this.container.createDiv({ cls: "gravity-proposal-list" });
+    for (const proposal of visible) {
+      this.renderProposalCard(listEl, proposal);
+    }
+  }
+
+  private renderProposalCard(parent: HTMLElement, proposal: Proposal): void {
+    const card = parent.createDiv({
+      cls: `gravity-proposal-card status-${proposal.status}`,
+    });
+
+    const top = card.createDiv({ cls: "gravity-proposal-top" });
+    top.createEl("span", { cls: "gravity-badge", text: proposal.type });
+    top.createEl("span", {
+      cls: "gravity-confidence",
+      text: `${Math.round(proposal.confidence * 100)}%`,
+    });
+
+    card.createEl("div", { cls: "gravity-proposal-title", text: proposal.title });
+    card.createEl("div", { cls: "gravity-proposal-rationale", text: proposal.rationale });
+
+    const targetRow = card.createDiv({ cls: "gravity-proposal-target" });
+    const targetLink = targetRow.createEl("a", {
+      text: proposal.targetPath,
+      cls: "gravity-note-link",
+    });
+    targetLink.addEventListener("click", (e) => {
+      e.preventDefault();
+      void this.plugin.app.workspace.openLinkText(proposal.targetPath, "", false);
+    });
+
+    if (proposal.operation.kind === "move" && proposal.operation.destinationPath) {
+      targetRow.createEl("span", {
+        text: ` → ${proposal.operation.destinationPath}`,
+        cls: "gravity-move-arrow",
+      });
+    }
+
+    // Operation preview / editable content (enables PRELUDE implicit edit learning)
+    let editArea: HTMLTextAreaElement | null = null;
+    const op = proposal.operation;
+    if (op.kind === "replace" && op.search) {
+      const diffBox = card.createDiv({ cls: "gravity-diff-preview" });
+      diffBox.createEl("div", { cls: "gravity-diff-label", text: "Replacing:" });
+      diffBox.createEl("pre", { cls: "gravity-diff-old", text: op.search });
+    }
+
+    if (op.kind === "frontmatter" && op.frontmatterPatch) {
+      card.createEl("pre", {
+        cls: "gravity-code-preview",
+        text: JSON.stringify(op.frontmatterPatch, null, 2),
+      });
+    } else if (
+      (op.kind === "append" || op.kind === "replace" || op.kind === "create") &&
+      op.content !== undefined
+    ) {
+      if (proposal.status === "pending") {
+        editArea = card.createEl("textarea", {
+          cls: "gravity-proposal-editor",
+          attr: { rows: "4" },
+        });
+        editArea.value = op.content;
+      } else {
+        card.createEl("pre", {
+          cls: "gravity-code-preview",
+          text: proposal.editedContent ?? op.content,
+        });
+      }
+    }
+
+    if (proposal.status !== "pending") {
+      const statusRow = card.createDiv({ cls: "gravity-resolved-meta" });
+      statusRow.setText(
+        `Status: ${proposal.status}${proposal.rejectionReason ? ` — ${proposal.rejectionReason}` : ""}`
+      );
+      return;
+    }
+
+    const reasonInput = card.createEl("input", {
+      cls: "gravity-reason-input",
+      attr: {
+        type: "text",
+        placeholder: "Optional rejection reason (helps Gravity adapt)...",
+      },
+    });
+
+    const actions = card.createDiv({ cls: "gravity-proposal-actions" });
+    const approveBtn = actions.createEl("button", {
+      cls: "mod-cta",
+      text: "Approve",
+    });
+    if (editArea) {
+      editArea.addEventListener("input", () => {
+        const edited = editArea!.value.trim() !== (op.content ?? "").trim();
+        approveBtn.setText(edited ? "Approve (edited)" : "Approve");
+      });
+    }
+
+    approveBtn.addEventListener("click", async () => {
+      approveBtn.disabled = true;
+      try {
+        const edited = editArea ? editArea.value : undefined;
+        const applied = await this.plugin.applyProposal(proposal.id, edited);
+        new Notice(
+          applied.status === "edited"
+            ? "Applied edited proposal & logged your preference!"
+            : "Proposal applied & logged."
+        );
+        this.render();
+      } catch (err) {
+        new Notice(`Could not apply proposal: ${err instanceof Error ? err.message : String(err)}`);
+        approveBtn.disabled = false;
+      }
+    });
+
+    const rejectBtn = actions.createEl("button", {
+      cls: "gravity-btn-danger",
+      text: "Reject",
+    });
+    rejectBtn.addEventListener("click", async () => {
+      rejectBtn.disabled = true;
+      await this.plugin.proposals.rejectProposal(proposal.id, reasonInput.value);
+      new Notice("Rejected proposal & logged feedback for Gravity.");
+      this.render();
+    });
+  }
+}

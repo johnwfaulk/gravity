@@ -1,0 +1,16 @@
+{
+  "name": "gravity",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-evolving, vault-agnostic Obsidian plugin + Antigravity agent backend",
+  "scripts": {
+    "install:plugin": "npm --prefix obsidian-plugin install",
+    "build": "npm --prefix obsidian-plugin run build",
+    "dev": "npm --prefix obsidian-plugin run dev",
+    "test:plugin": "npm --prefix obsidian-plugin run test",
+    "test:hook": "python3 -m unittest discover -s agy-plugin/tests",
+    "test": "npm run test:plugin && npm run test:hook",
+    "install:agy-plugin": "node scripts/link-vault.mjs --install-agy-plugin",
+    "link:vault": "node scripts/link-vault.mjs"
+  }
+}

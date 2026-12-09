@@ -1,0 +1,13 @@
+# Dependencies
+node_modules/
+
+# Build output and local plugin state
+obsidian-plugin/dist/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# OS / editor artifacts
+.DS_Store
+*.log

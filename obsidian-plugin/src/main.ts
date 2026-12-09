@@ -1,0 +1,256 @@
+import { FileSystemAdapter, Notice, Plugin, TFile } from "obsidian";
+import { AgyBridge } from "./bridge/agyBridge";
+import { EventJournal } from "./memory/eventJournal";
+import { ProposalStore, type VaultFileAdapter } from "./memory/proposalStore";
+import { VaultMemoryManager } from "./memory/vaultBootstrap";
+import { SynthesisScheduler } from "./scheduler/synthesisScheduler";
+import { GravitySettingTab } from "./settings";
+import { DEFAULT_SETTINGS, type GravitySettings, type Proposal } from "./types";
+import { GRAVITY_VIEW_TYPE, GravityView } from "./ui/gravityView";
+
+export default class GravityPlugin extends Plugin {
+  settings: GravitySettings = DEFAULT_SETTINGS;
+  bridge!: AgyBridge;
+  memory!: VaultMemoryManager;
+  journal!: EventJournal;
+  proposals!: ProposalStore;
+  scheduler!: SynthesisScheduler;
+
+  async onload(): Promise<void> {
+    await this.loadSettings();
+
+    const vaultRoot = this.getVaultBasePath();
+    if (!vaultRoot) {
+      new Notice("Gravity Agent requires a local desktop Obsidian vault.");
+      return;
+    }
+
+    this.bridge = new AgyBridge(() => this.settings);
+    this.memory = new VaultMemoryManager(vaultRoot, this.manifest.id, () => this.settings);
+    this.journal = new EventJournal(
+      this.memory.getStateDir(),
+      () => this.settings.ignoredFolders
+    );
+    this.proposals = new ProposalStore(this.memory.getStateDir(), async (record) => {
+      await this.memory.recordFeedback(record);
+    });
+    this.scheduler = new SynthesisScheduler({
+      vaultRoot,
+      bridge: this.bridge,
+      journal: this.journal,
+      memory: this.memory,
+      proposals: this.proposals,
+      getSettings: () => this.settings,
+      listVaultMarkdownPaths: () =>
+        this.app.vault
+          .getMarkdownFiles()
+          .map((f) => f.path)
+          .filter((p) => !this.journal.isIgnored(p)),
+      onStatusChange: (status) => {
+        for (const leaf of this.app.workspace.getLeavesOfType(GRAVITY_VIEW_TYPE)) {
+          const view = leaf.view;
+          if (view instanceof GravityView) {
+            view.setStatusText(status);
+            if (!status) view.refreshAll();
+          }
+        }
+      },
+    });
+
+    this.registerView(GRAVITY_VIEW_TYPE, (leaf) => new GravityView(leaf, this));
+
+    this.addRibbonIcon("sparkles", "Open Gravity Agent", () => {
+      void this.activateView();
+    });
+
+    this.addCommand({
+      id: "gravity-open-sidebar",
+      name: "Open Gravity Sidebar",
+      callback: () => void this.activateView(),
+    });
+
+    this.addCommand({
+      id: "gravity-run-synthesis",
+      name: "Synthesize Recent Notes",
+      callback: () => void this.runSynthesisWithNotice(),
+    });
+
+    this.addCommand({
+      id: "gravity-propose-links-templates",
+      name: "Propose Links, Backlinks & Templates",
+      callback: () =>
+        void this.runSynthesisWithNotice(
+          "Focus specifically on proposing reusable Obsidian templates (create-template under Templates/) for recurring note patterns and weaving high-value inline [[wikilinks]] and reciprocal backlinks (## Related or inline links) across related notes."
+        ),
+    });
+
+    this.addCommand({
+      id: "gravity-run-evolution",
+      name: "Evolve Memory & Playbooks",
+      callback: () => void this.runEvolutionWithNotice(),
+    });
+
+    this.addCommand({
+      id: "gravity-open-proposals",
+      name: "Review Pending Proposals",
+      callback: async () => {
+        const view = await this.activateView();
+        view?.switchTab("proposals");
+      },
+    });
+
+    this.addSettingTab(new GravitySettingTab(this.app, this));
+
+    // Observe vault changes quietly (zero folders created on startup)
+    this.registerEvent(
+      this.app.vault.on("create", (file) => {
+        if (file instanceof TFile && file.extension === "md") {
+          this.journal.record("create", file.path);
+        }
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("modify", (file) => {
+        if (file instanceof TFile && file.extension === "md") {
+          this.journal.record("modify", file.path);
+        }
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("rename", (file, oldPath) => {
+        if (file instanceof TFile && file.extension === "md") {
+          this.journal.record("rename", file.path, oldPath);
+        }
+      })
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", (file) => {
+        if (file instanceof TFile && file.extension === "md") {
+          this.journal.record("delete", file.path);
+        }
+      })
+    );
+
+    this.scheduler.start();
+  }
+
+  onunload(): void {
+    this.scheduler?.stop();
+    this.journal?.dispose();
+  }
+
+  getVaultBasePath(): string | null {
+    const adapter = this.app.vault.adapter;
+    if (adapter instanceof FileSystemAdapter) {
+      return adapter.getBasePath();
+    }
+    return null;
+  }
+
+  async activateView(): Promise<GravityView | null> {
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(GRAVITY_VIEW_TYPE)[0];
+    if (!leaf) {
+      const rightLeaf = workspace.getRightLeaf(false);
+      if (!rightLeaf) return null;
+      await rightLeaf.setViewState({ type: GRAVITY_VIEW_TYPE, active: true });
+      leaf = rightLeaf;
+    }
+    workspace.revealLeaf(leaf);
+    return leaf.view instanceof GravityView ? leaf.view : null;
+  }
+
+  async runSynthesisWithNotice(focus?: string): Promise<void> {
+    new Notice(focus ? "Gravity: finding links & templates..." : "Gravity: synthesizing vault...");
+    try {
+      const result = await this.scheduler.runSynthesis(true, focus);
+      if (!result) {
+        new Notice("Gravity: nothing new to synthesize.");
+        return;
+      }
+      const count = result.proposals?.length ?? 0;
+      const shapeSuffix = result.vaultShapeInsight ? `\n${result.vaultShapeInsight}` : "";
+      new Notice(
+        `Gravity synthesis complete: ${count} proposal${count === 1 ? "" : "s"} queued.${shapeSuffix}`,
+        7000
+      );
+    } catch (err) {
+      new Notice(`Gravity synthesis failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async runEvolutionWithNotice(): Promise<void> {
+    new Notice("Gravity: evolving memory & playbooks from feedback...");
+    try {
+      const result = await this.scheduler.runEvolution();
+      const memCount = result.memoryUpdates?.length ?? 0;
+      const propCount = result.proposals?.length ?? 0;
+      new Notice(`Gravity evolved: ${memCount} memory update(s), ${propCount} proposal(s).`);
+    } catch (err) {
+      new Notice(`Gravity evolution failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async applyProposal(id: string, editedContent?: string): Promise<Proposal> {
+    const adapter: VaultFileAdapter = {
+      readNote: async (vaultPath) => {
+        const f = this.app.vault.getAbstractFileByPath(vaultPath);
+        if (!(f instanceof TFile)) return null;
+        return this.app.vault.read(f);
+      },
+      writeNote: async (vaultPath, content) => {
+        const f = this.app.vault.getAbstractFileByPath(vaultPath);
+        if (!(f instanceof TFile)) {
+          throw new Error(`Note not found: ${vaultPath}`);
+        }
+        this.journal.suppressPath(vaultPath);
+        await this.app.vault.modify(f, content);
+      },
+      createNote: async (vaultPath, content) => {
+        this.journal.suppressPath(vaultPath);
+        await this.app.vault.create(vaultPath, content);
+      },
+      ensureFolder: async (folderPath) => {
+        const parts = folderPath.split("/").filter(Boolean);
+        let cur = "";
+        for (const part of parts) {
+          cur = cur ? `${cur}/${part}` : part;
+          if (!this.app.vault.getAbstractFileByPath(cur)) {
+            await this.app.vault.createFolder(cur);
+          }
+        }
+      },
+      moveNote: async (fromPath, toPath) => {
+        const f = this.app.vault.getAbstractFileByPath(fromPath);
+        if (!(f instanceof TFile)) {
+          throw new Error(`Note not found: ${fromPath}`);
+        }
+        this.journal.suppressPath(fromPath);
+        this.journal.suppressPath(toPath);
+        await this.app.fileManager.renameFile(f, toPath);
+      },
+      patchFrontmatter: async (vaultPath, patch) => {
+        const f = this.app.vault.getAbstractFileByPath(vaultPath);
+        if (!(f instanceof TFile)) {
+          throw new Error(`Note not found: ${vaultPath}`);
+        }
+        this.journal.suppressPath(vaultPath);
+        await this.app.fileManager.processFrontMatter(f, (fm) => {
+          for (const [k, v] of Object.entries(patch)) {
+            fm[k] = v;
+          }
+        });
+      },
+    };
+
+    return this.proposals.applyProposal(id, adapter, editedContent);
+  }
+
+  async loadSettings(): Promise<void> {
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+  }
+
+  async saveSettings(): Promise<void> {
+    await this.saveData(this.settings);
+  }
+}

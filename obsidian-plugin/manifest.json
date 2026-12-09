@@ -1,0 +1,9 @@
+{
+  "id": "gravity-agent",
+  "name": "Gravity Agent",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Self-evolving, vault-agnostic Obsidian agent powered by Antigravity. Starts with zero folders, observes your notes, and organically evolves links, structure, memory, and playbooks from your feedback.",
+  "author": "Gravity",
+  "isDesktopOnly": true
+}
