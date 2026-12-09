@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf } from "obsidian";
+import { ItemView, TFile, WorkspaceLeaf } from "obsidian";
 import type GravityPlugin from "../main";
 import { BrainTab } from "./brainTab";
 import { ChatTab } from "./chatTab";
@@ -14,12 +14,14 @@ export class GravityView extends ItemView {
   private activeTab: ActiveTab = "chat";
   private statusBannerEl!: HTMLElement;
   private tabsBarEl!: HTMLElement;
+  private contextualBarEl!: HTMLElement;
   private bodyEl!: HTMLElement;
   private chatTab?: ChatTab;
   private proposalsTab?: ProposalsTab;
   private memoryTab?: MemoryTab;
   private brainTab?: BrainTab;
   private unsubscribeProposals?: () => void;
+  private contextualReqSeq = 0;
 
   constructor(leaf: WorkspaceLeaf, plugin: GravityPlugin) {
     super(leaf);
@@ -48,10 +50,12 @@ export class GravityView extends ItemView {
     this.statusBannerEl = header.createEl("span", { cls: "gravity-status-banner" });
 
     this.tabsBarEl = root.createDiv({ cls: "gravity-tabs-bar" });
+    this.contextualBarEl = root.createDiv({ cls: "gravity-contextual-panel gravity-hidden" });
     this.bodyEl = root.createDiv({ cls: "gravity-tab-body" });
 
     this.renderTabsBar();
     this.renderActiveTab();
+    void this.refreshContextualSuggestions(this.app.workspace.getActiveFile());
 
     this.unsubscribeProposals = this.plugin.proposals.onChange(() => {
       this.renderTabsBar();
@@ -67,8 +71,79 @@ export class GravityView extends ItemView {
     this.registerEvent(
       this.app.workspace.on("active-leaf-change", () => {
         this.chatTab?.refreshActiveNoteLabel();
+        void this.refreshContextualSuggestions(this.app.workspace.getActiveFile());
       })
     );
+
+    this.registerEvent(
+      this.app.workspace.on("file-open", (file) => {
+        this.chatTab?.refreshActiveNoteLabel();
+        void this.refreshContextualSuggestions(file);
+      })
+    );
+  }
+
+  async refreshContextualSuggestions(file: TFile | null): Promise<void> {
+    if (!this.contextualBarEl) return;
+    if (!this.plugin.settings.contextualSuggestions || !file || file.extension !== "md") {
+      this.contextualBarEl.empty();
+      this.contextualBarEl.addClass("gravity-hidden");
+      return;
+    }
+
+    const reqId = ++this.contextualReqSeq;
+    try {
+      const { excludedReason, suggestions } =
+        await this.plugin.getContextualSuggestionsForFile(file);
+      if (reqId !== this.contextualReqSeq || !this.contextualBarEl.isConnected) return;
+
+      this.contextualBarEl.empty();
+      if (excludedReason || suggestions.length === 0) {
+        this.contextualBarEl.addClass("gravity-hidden");
+        return;
+      }
+
+      this.contextualBarEl.removeClass("gravity-hidden");
+      const head = this.contextualBarEl.createDiv({ cls: "gravity-contextual-header" });
+      head.createEl("span", {
+        text: `Suggested links for ${file.basename}`,
+        cls: "gravity-contextual-title",
+      });
+
+      const list = this.contextualBarEl.createDiv({ cls: "gravity-contextual-list" });
+      for (const sug of suggestions.slice(0, 4)) {
+        const row = list.createDiv({ cls: "gravity-contextual-row" });
+        const info = row.createDiv({ cls: "gravity-contextual-info" });
+        const link = info.createEl("a", {
+          text: `[[${sug.title}]]`,
+          cls: "gravity-note-link",
+        });
+        link.addEventListener("click", (e) => {
+          e.preventDefault();
+          void this.app.workspace.openLinkText(sug.targetPath, file.path, false);
+        });
+        info.createEl("span", {
+          cls: "gravity-muted",
+          text: ` · ${sug.reason} (${sug.source})`,
+        });
+
+        const proposeBtn = row.createEl("button", {
+          cls: "gravity-btn-subtle",
+          text: "Propose",
+        });
+        proposeBtn.addEventListener("click", () => {
+          this.plugin.queueContextualLinkProposal(file.path, sug);
+          proposeBtn.disabled = true;
+          proposeBtn.setText("Queued");
+        });
+      }
+    } catch {
+      // Non-fatal; hide contextual panel on error
+      if (reqId === this.contextualReqSeq) {
+        this.contextualBarEl.empty();
+        this.contextualBarEl.addClass("gravity-hidden");
+      }
+    }
   }
 
   async onClose(): Promise<void> {

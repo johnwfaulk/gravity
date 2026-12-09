@@ -1,5 +1,10 @@
 import { FileSystemAdapter, Notice, Plugin, TFile } from "obsidian";
 import { AgyBridge } from "./bridge/agyBridge";
+import {
+  CONTEXTUAL_LINKS_JSON_SCHEMA,
+  suggestLinksWithFallback,
+  type ContextualLinkSuggestion,
+} from "./memory/contextualSuggester";
 import { EventJournal } from "./memory/eventJournal";
 import { computeMoveImpact, type MoveImpactReport } from "./memory/moveImpact";
 import { evaluateNoteExclusion, type ExclusionDecision } from "./memory/privacyFilter";
@@ -24,6 +29,8 @@ export default class GravityPlugin extends Plugin {
   journal!: EventJournal;
   proposals!: ProposalStore;
   scheduler!: SynthesisScheduler;
+  private contextualEditTimer: ReturnType<typeof setTimeout> | null = null;
+  private contextualModelCache = new Map<string, ContextualLinkSuggestion[]>();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -171,6 +178,10 @@ export default class GravityPlugin extends Plugin {
       this.app.vault.on("modify", (file) => {
         if (file instanceof TFile && file.extension === "md") {
           this.journal.record("modify", file.path);
+          const active = this.app.workspace.getActiveFile();
+          if (active && active.path === file.path && this.settings.contextualSuggestions) {
+            this.scheduleContextualRefresh(file);
+          }
         }
       })
     );
@@ -193,6 +204,10 @@ export default class GravityPlugin extends Plugin {
   }
 
   onunload(): void {
+    if (this.contextualEditTimer) {
+      clearTimeout(this.contextualEditTimer);
+      this.contextualEditTimer = null;
+    }
     this.scheduler?.stop();
     this.journal?.dispose();
   }
@@ -252,6 +267,85 @@ export default class GravityPlugin extends Plugin {
     }
     workspace.revealLeaf(leaf);
     return leaf.view instanceof GravityView ? leaf.view : null;
+  }
+
+  private scheduleContextualRefresh(file: TFile): void {
+    if (this.contextualEditTimer) {
+      clearTimeout(this.contextualEditTimer);
+    }
+    this.contextualEditTimer = setTimeout(() => {
+      this.contextualEditTimer = null;
+      for (const leaf of this.app.workspace.getLeavesOfType(GRAVITY_VIEW_TYPE)) {
+        if (leaf.view instanceof GravityView) {
+          void leaf.view.refreshContextualSuggestions(file);
+        }
+      }
+    }, 2500);
+  }
+
+  async getContextualSuggestionsForFile(
+    file: TFile
+  ): Promise<{ excludedReason?: string; suggestions: ContextualLinkSuggestion[] }> {
+    const exclusion = this.isNoteExcluded(file);
+    if (exclusion.excluded) {
+      return { excludedReason: exclusion.reason, suggestions: [] };
+    }
+    const snapshots = await this.readIncludedVaultSnapshots();
+    const activeSnapshot = snapshots.find((s) => s.path === file.path);
+    if (!activeSnapshot) return { suggestions: [] };
+
+    const cacheKey = `${file.path}:${file.stat.mtime}:${activeSnapshot.content.length}`;
+    const cached = this.contextualModelCache.get(cacheKey);
+    if (cached) return { suggestions: cached };
+
+    const vaultRoot = this.getVaultBasePath();
+    const suggestions = await suggestLinksWithFallback({
+      activeNote: activeSnapshot,
+      allNotes: snapshots,
+      allowModelFallback: Boolean(this.settings.contextualModelFallback && vaultRoot),
+      callModel: vaultRoot
+        ? async (prompt) => {
+            const wrapped = await this.bridge.runStructuredJobWithUsage<{
+              suggestions: Array<{ targetPath: string; reason: string }>;
+            }>(prompt, {
+              cwd: vaultRoot,
+              jsonSchema: CONTEXTUAL_LINKS_JSON_SCHEMA,
+              timeoutMs: 45_000,
+            });
+            if (wrapped.usage) {
+              this.memory.recordRunUsage({
+                ts: new Date().toISOString(),
+                kind: "contextual",
+                promptChars: prompt.length,
+                responseChars: JSON.stringify(wrapped.data).length,
+                ...wrapped.usage,
+              });
+            }
+            return wrapped.data;
+          }
+        : undefined,
+    });
+
+    this.contextualModelCache.set(cacheKey, suggestions);
+    return { suggestions };
+  }
+
+  queueContextualLinkProposal(sourcePath: string, suggestion: ContextualLinkSuggestion): void {
+    this.proposals.addProposals([
+      {
+        id: `ctx-link-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: "add-links",
+        title: `Link [[${suggestion.title}]] in ${sourcePath}`,
+        rationale: `Contextual suggestion (${suggestion.source}): ${suggestion.reason}`,
+        confidence: Math.max(0.75, suggestion.score),
+        targetPath: sourcePath,
+        operation: {
+          kind: "append",
+          content: `## Related\n- [[${suggestion.title}]]`,
+        },
+      },
+    ]);
+    new Notice(`Queued link proposal for [[${suggestion.title}]] (review in Proposals tab).`);
   }
 
   async readIncludedVaultSnapshots(limit = 300): Promise<VaultNoteSnapshot[]> {

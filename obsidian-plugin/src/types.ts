@@ -11,6 +11,8 @@ export interface GravitySettings {
   maxPendingProposals: number;
   proposalExpiryDays: number;
   staleNoteDays: number;
+  contextualSuggestions: boolean;
+  contextualModelFallback: boolean;
   ignoredFolders: string[];
   ignoredTags: string[];
   enableGitVersioning: boolean;
@@ -27,6 +29,8 @@ export const DEFAULT_SETTINGS: GravitySettings = {
   maxPendingProposals: 10,
   proposalExpiryDays: 14,
   staleNoteDays: 90,
+  contextualSuggestions: true,
+  contextualModelFallback: true,
   ignoredFolders: [".obsidian", ".trash", "_gravity"],
   ignoredTags: ["#private"],
   enableGitVersioning: false,

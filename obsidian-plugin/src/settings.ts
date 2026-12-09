@@ -204,6 +204,30 @@ export class GravitySettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("Contextual link suggestions")
+      .setDesc("When you open or finish editing a note, show suggested links to existing notes in the sidebar (cheap local pass first).")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.contextualSuggestions)
+          .onChange(async (value) => {
+            this.plugin.settings.contextualSuggestions = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Contextual suggestions model fallback")
+      .setDesc("Only call the model for contextual link suggestions when the fast local pass finds no matches on a substantive note.")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.contextualModelFallback)
+          .onChange(async (value) => {
+            this.plugin.settings.contextualModelFallback = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName("Git-version agent memory")
       .setDesc("Automatically commit `_gravity/` updates if `_gravity/` is initialized as a Git repo.")
       .addToggle((toggle) =>
