@@ -341,4 +341,81 @@ export class ProposalStore {
 
     return proposal;
   }
+
+  /**
+   * Reverts an already-applied (`approved` or `edited`) proposal using its
+   * pre-apply snapshot, restores original content or path, marks the proposal
+   * `reverted`, and logs a distinct `reverted` feedback signal.
+   */
+  async revertProposal(
+    id: string,
+    adapter: VaultFileAdapter,
+    reason?: string
+  ): Promise<Proposal> {
+    const proposal = this.getById(id);
+    if (!proposal) {
+      throw new Error(`Proposal not found: ${id}`);
+    }
+    if (proposal.status !== "approved" && proposal.status !== "edited") {
+      throw new Error(`Proposal ${id} cannot be undone (status: ${proposal.status})`);
+    }
+
+    const snapshot = this.getSnapshot(id);
+    if (!snapshot) {
+      throw new Error(`No snapshot found for proposal ${id}`);
+    }
+
+    if (snapshot.operationKind === "move") {
+      // Restore moved files in reverse order (attachments first, then note)
+      for (const entry of [...snapshot.entries].reverse()) {
+        if (!entry.movedFrom || !entry.movedTo) continue;
+        const parentDir = path.posix.dirname(entry.movedFrom);
+        if (parentDir && parentDir !== ".") {
+          await adapter.ensureFolder(parentDir);
+        }
+        await adapter.moveNote(entry.movedTo, entry.movedFrom);
+      }
+    } else if (snapshot.operationKind === "create") {
+      for (const entry of snapshot.entries) {
+        if (!entry.existed) {
+          if (!adapter.deleteNote) {
+            throw new Error("Vault adapter does not support deleting created notes during undo.");
+          }
+          await adapter.deleteNote(entry.path);
+        } else {
+          await adapter.writeNote(entry.path, entry.content ?? "");
+        }
+      }
+    } else {
+      // append, replace, frontmatter
+      for (const entry of snapshot.entries) {
+        const current = await adapter.readNote(entry.path);
+        if (current === null) {
+          const parentDir = path.posix.dirname(entry.path);
+          if (parentDir && parentDir !== ".") {
+            await adapter.ensureFolder(parentDir);
+          }
+          await adapter.createNote(entry.path, entry.content ?? "");
+        } else {
+          await adapter.writeNote(entry.path, entry.content ?? "");
+        }
+      }
+    }
+
+    proposal.status = "reverted";
+    proposal.revertedAt = new Date().toISOString();
+    this.persist();
+
+    await this.onFeedback({
+      ts: proposal.revertedAt,
+      proposalId: proposal.id,
+      proposalType: proposal.type,
+      targetPath: proposal.targetPath,
+      title: proposal.title,
+      outcome: "reverted",
+      ...(reason?.trim() ? { reason: reason.trim() } : {}),
+    });
+
+    return proposal;
+  }
 }

@@ -18,6 +18,14 @@ export class ProposalsTab {
 
     const all = this.plugin.proposals.listAll();
     const pending = all.filter((p) => p.status === "pending");
+    const resolved = all.filter((p) => p.status !== "pending");
+    const recentlyUndoable = all
+      .filter(
+        (p) =>
+          (p.status === "approved" || p.status === "edited") &&
+          this.plugin.proposals.hasSnapshot(p.id)
+      )
+      .slice(0, 3);
     const visible = this.showResolved ? all : pending;
 
     const header = this.container.createDiv({ cls: "gravity-section-header" });
@@ -29,7 +37,11 @@ export class ProposalsTab {
     const controls = header.createDiv({ cls: "gravity-header-actions" });
     const toggleBtn = controls.createEl("button", {
       cls: "gravity-btn-subtle",
-      text: this.showResolved ? "Pending only" : "Show history",
+      text: this.showResolved
+        ? "Pending only"
+        : resolved.length > 0
+          ? `Show history (${resolved.length})`
+          : "Show history",
     });
     toggleBtn.addEventListener("click", () => {
       this.showResolved = !this.showResolved;
@@ -48,12 +60,20 @@ export class ProposalsTab {
       empty.createEl("p", {
         text: "Gravity never silently modifies your notes. Run Synthesis after writing a few notes to review suggested links, emergent folders, or playbooks.",
       });
-      return;
+    } else {
+      const listEl = this.container.createDiv({ cls: "gravity-proposal-list" });
+      for (const proposal of visible) {
+        this.renderProposalCard(listEl, proposal);
+      }
     }
 
-    const listEl = this.container.createDiv({ cls: "gravity-proposal-list" });
-    for (const proposal of visible) {
-      this.renderProposalCard(listEl, proposal);
+    if (!this.showResolved && recentlyUndoable.length > 0) {
+      const undoSec = this.container.createDiv({ cls: "gravity-brain-section" });
+      undoSec.createEl("h4", { text: "Recently applied (undo available)" });
+      const undoList = undoSec.createDiv({ cls: "gravity-proposal-list" });
+      for (const proposal of recentlyUndoable) {
+        this.renderProposalCard(undoList, proposal);
+      }
     }
   }
 
@@ -126,6 +146,27 @@ export class ProposalsTab {
       statusRow.setText(
         `Status: ${proposal.status}${proposal.rejectionReason ? ` — ${proposal.rejectionReason}` : ""}`
       );
+      if (
+        (proposal.status === "approved" || proposal.status === "edited") &&
+        this.plugin.proposals.hasSnapshot(proposal.id)
+      ) {
+        const undoActions = card.createDiv({ cls: "gravity-proposal-actions" });
+        const undoBtn = undoActions.createEl("button", {
+          cls: "gravity-btn-subtle",
+          text: "Undo",
+        });
+        undoBtn.addEventListener("click", async () => {
+          undoBtn.disabled = true;
+          try {
+            await this.plugin.revertProposal(proposal.id);
+            new Notice("Proposal reverted and restored from snapshot.");
+            this.render();
+          } catch (err) {
+            new Notice(`Could not undo proposal: ${err instanceof Error ? err.message : String(err)}`);
+            undoBtn.disabled = false;
+          }
+        });
+      }
       return;
     }
 

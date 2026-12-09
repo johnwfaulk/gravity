@@ -18,6 +18,9 @@ function createInMemoryAdapter(initial: Record<string, string> = {}) {
     createNote: async (p, c) => {
       files.set(p, c);
     },
+    deleteNote: async (p) => {
+      files.delete(p);
+    },
     ensureFolder: async (f) => {
       folders.add(f);
     },
@@ -232,5 +235,102 @@ describe("ProposalStore", () => {
     expect(snap?.entries).toEqual([
       { path: "Journal.md", existed: true, content: "Original body" },
     ]);
+  });
+
+  it("reverts applied append, create, frontmatter, and move proposals and logs distinct reverted feedback", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gravity-prop-undo-"));
+    const feedbacks: FeedbackRecord[] = [];
+    const store = new ProposalStore(tmp, async (r) => {
+      feedbacks.push(r);
+    });
+
+    const { adapter, files } = createInMemoryAdapter({
+      "Note.md": "Initial text",
+      "Meta.md": "---\ntags: [a]\n---\nBody",
+      "Loose.md": "Move me",
+      "Loose.png": "binary-img",
+    });
+
+    store.addProposals([
+      {
+        id: "u-append",
+        type: "add-links",
+        title: "Append link",
+        rationale: "Connect",
+        confidence: 0.9,
+        targetPath: "Note.md",
+        operation: { kind: "append", content: "- [[Other]]" },
+      },
+      {
+        id: "u-create",
+        type: "create-moc",
+        title: "Create MOC",
+        rationale: "Hub",
+        confidence: 0.9,
+        targetPath: "Topics/Hub.md",
+        operation: { kind: "create", content: "- [[Note]]" },
+      },
+      {
+        id: "u-fm",
+        type: "update-frontmatter",
+        title: "Add status",
+        rationale: "Track",
+        confidence: 0.85,
+        targetPath: "Meta.md",
+        operation: { kind: "frontmatter", frontmatterPatch: { status: "active" } },
+      },
+      {
+        id: "u-move",
+        type: "create-folder-and-move",
+        title: "Move Loose",
+        rationale: "Cluster",
+        confidence: 0.9,
+        targetPath: "Loose.md",
+        operation: { kind: "move", destinationPath: "Archive/Loose.md" },
+      },
+    ]);
+
+    // 1. Append + Undo
+    await store.applyProposal("u-append", adapter);
+    expect(files.get("Note.md")).toContain("[[Other]]");
+    const revertedAppend = await store.revertProposal("u-append", adapter);
+    expect(revertedAppend.status).toBe("reverted");
+    expect(files.get("Note.md")).toBe("Initial text");
+
+    // 2. Create + Undo
+    await store.applyProposal("u-create", adapter);
+    expect(files.has("Topics/Hub.md")).toBe(true);
+    await store.revertProposal("u-create", adapter);
+    expect(files.has("Topics/Hub.md")).toBe(false);
+
+    // 3. Frontmatter + Undo (simulate patch modifying file)
+    const fmAdapter: VaultFileAdapter = {
+      ...adapter,
+      patchFrontmatter: async (p) => {
+        files.set(p, "---\ntags: [a]\nstatus: active\n---\nBody");
+      },
+    };
+    await store.applyProposal("u-fm", fmAdapter);
+    expect(files.get("Meta.md")).toContain("status: active");
+    await store.revertProposal("u-fm", fmAdapter);
+    expect(files.get("Meta.md")).toBe("---\ntags: [a]\n---\nBody");
+
+    // 4. Move (with attachment) + Undo
+    await store.applyProposal("u-move", adapter, undefined, {
+      attachmentMoves: [{ from: "Loose.png", to: "Archive/Loose.png" }],
+    });
+    expect(files.has("Archive/Loose.md")).toBe(true);
+    expect(files.has("Archive/Loose.png")).toBe(true);
+    expect(files.has("Loose.md")).toBe(false);
+    await store.revertProposal("u-move", adapter);
+    expect(files.get("Loose.md")).toBe("Move me");
+    expect(files.get("Loose.png")).toBe("binary-img");
+    expect(files.has("Archive/Loose.md")).toBe(false);
+    expect(files.has("Archive/Loose.png")).toBe(false);
+
+    // Verify distinct `reverted` outcomes in feedback
+    const revertedFeedback = feedbacks.filter((f) => f.outcome === "reverted");
+    expect(revertedFeedback).toHaveLength(4);
+    expect(feedbacks.filter((f) => f.outcome === "rejected")).toHaveLength(0);
   });
 });

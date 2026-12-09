@@ -119,7 +119,7 @@ export interface FeedbackRecord {
   proposalType: ProposalType;
   targetPath: string;
   title: string;
-  outcome: "approved" | "edited" | "rejected";
+  outcome: "approved" | "edited" | "rejected" | "reverted";
   reason?: string;
   proposedSnippet?: string;
   appliedSnippet?: string;

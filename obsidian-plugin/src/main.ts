@@ -191,8 +191,8 @@ export default class GravityPlugin extends Plugin {
     }
   }
 
-  async applyProposal(id: string, editedContent?: string): Promise<Proposal> {
-    const adapter: VaultFileAdapter = {
+  private createVaultFileAdapter(): VaultFileAdapter {
+    return {
       readNote: async (vaultPath) => {
         const f = this.app.vault.getAbstractFileByPath(vaultPath);
         if (!(f instanceof TFile)) return null;
@@ -209,6 +209,12 @@ export default class GravityPlugin extends Plugin {
       createNote: async (vaultPath, content) => {
         this.journal.suppressPath(vaultPath);
         await this.app.vault.create(vaultPath, content);
+      },
+      deleteNote: async (vaultPath) => {
+        const f = this.app.vault.getAbstractFileByPath(vaultPath);
+        if (!(f instanceof TFile)) return;
+        this.journal.suppressPath(vaultPath);
+        await this.app.vault.delete(f);
       },
       ensureFolder: async (folderPath) => {
         const parts = folderPath.split("/").filter(Boolean);
@@ -242,8 +248,18 @@ export default class GravityPlugin extends Plugin {
         });
       },
     };
+  }
 
-    return this.proposals.applyProposal(id, adapter, editedContent);
+  async applyProposal(
+    id: string,
+    editedContent?: string,
+    options?: { attachmentMoves?: Array<{ from: string; to: string }> }
+  ): Promise<Proposal> {
+    return this.proposals.applyProposal(id, this.createVaultFileAdapter(), editedContent, options);
+  }
+
+  async revertProposal(id: string, reason?: string): Promise<Proposal> {
+    return this.proposals.revertProposal(id, this.createVaultFileAdapter(), reason);
   }
 
   async loadSettings(): Promise<void> {

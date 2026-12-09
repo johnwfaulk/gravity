@@ -17,6 +17,7 @@ Use this skill to consolidate user feedback and implicit edits into Gravity's du
    - Read `_gravity/brain.md` and the latest entries in `_gravity/memory/feedback_log.md` (or `.obsidian/plugins/gravity-agent/state/feedback.jsonl`).
    - Pay special attention to:
      - `[REJECTED]` entries and user reasons (negative constraints—stop proposing these patterns).
+     - `[REVERTED]` entries (user applied and then explicitly undid the change—treat as a distinct, high-signal regression indicator separate from `[REJECTED]`).
      - `[EDITED]` entries (PRELUDE-style implicit telemetry—diff what Gravity proposed vs. what the user actually applied to infer concrete style/structure rules).
      - `[APPROVED]` entries (positive reinforcement—confirms emerging taxonomy or workflow).
 2. **Filter Poisoned Failures:**
