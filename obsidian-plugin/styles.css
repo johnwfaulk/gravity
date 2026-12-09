@@ -422,3 +422,33 @@
   height: 100%;
   background: var(--interactive-accent);
 }
+
+.gravity-stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.gravity-stats-table th,
+.gravity-stats-table td {
+  text-align: left;
+  padding: 4px 5px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.gravity-stats-table th {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.gravity-info-banner {
+  border: 1px solid var(--background-modifier-border);
+  border-left: 3px solid var(--interactive-accent);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--background-secondary);
+  font-size: var(--font-ui-smaller);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}

@@ -1,5 +1,6 @@
 import { Component, MarkdownRenderer } from "obsidian";
 import type GravityPlugin from "../main";
+import { computeProposalTypeStats } from "../memory/feedbackStats";
 import { BRAIN_CHAR_BUDGET } from "../memory/vaultBootstrap";
 
 export class BrainTab {
@@ -55,6 +56,35 @@ export class BrainTab {
     this.addStat(statsGrid, "Unprocessed events", String(events.length));
     this.addStat(statsGrid, "Feedback signals", String(feedback.length));
     this.addStat(statsGrid, "Memory budget", `${brainBytes} / ${BRAIN_CHAR_BUDGET} B`);
+
+    // Rolling-window approval rate per proposal type
+    const typeStats = computeProposalTypeStats(this.plugin.memory.readRecentFeedback(200));
+    if (typeStats.length > 0) {
+      const statsSec = this.container.createDiv({ cls: "gravity-brain-section" });
+      statsSec.createEl("h4", { text: "Learning Stats (30d rolling)" });
+      const table = statsSec.createEl("table", { cls: "gravity-stats-table" });
+      const thead = table.createEl("thead").createEl("tr");
+      for (const col of ["Type", "Rate", "OK", "Edit", "Rej", "Undo"]) {
+        thead.createEl("th", { text: col });
+      }
+      const tbody = table.createEl("tbody");
+      for (const s of typeStats) {
+        const tr = tbody.createEl("tr", { cls: `gravity-stat-row-${s.status}` });
+        const typeCell = tr.createEl("td");
+        typeCell.createEl("span", { text: s.type });
+        if (s.status === "suppressed" || s.status === "downranked") {
+          typeCell.createEl("div", {
+            cls: "gravity-impact-warning",
+            text: s.status === "suppressed" ? "suppressed" : "down-ranked",
+          });
+        }
+        tr.createEl("td", { text: `${Math.round(s.approvalRate * 100)}%` });
+        tr.createEl("td", { text: String(s.approved) });
+        tr.createEl("td", { text: String(s.edited) });
+        tr.createEl("td", { text: String(s.rejected) });
+        tr.createEl("td", { text: String(s.reverted) });
+      }
+    }
 
     // Live Vault Shape insight callout
     const shape = this.plugin.memory.readVaultShapeInsight();
