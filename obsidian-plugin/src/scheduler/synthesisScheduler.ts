@@ -5,6 +5,7 @@ import {
   computeProposalTypeStats,
   formatStatsGuidanceForPrompt,
 } from "../memory/feedbackStats";
+import { getLearningExplanation } from "../memory/learningExplainer";
 import type { ProposalStore } from "../memory/proposalStore";
 import {
   buildDuplicateProposals,
@@ -70,6 +71,7 @@ export const SYNTHESIS_JSON_SCHEMA = JSON.stringify({
           },
           title: { type: "string" },
           rationale: { type: "string" },
+          learningExplanation: { type: "string" },
           confidence: { type: "number" },
           targetPath: { type: "string" },
           operation: {
@@ -159,6 +161,7 @@ export class SynthesisScheduler {
     const agentFolder = this.deps.getSettings().agentFolder || "_gravity";
     const ignoredFolders = this.deps.getSettings().ignoredFolders ?? [];
     const ignoredTags = this.deps.getSettings().ignoredTags ?? [];
+    const learningMode = Boolean(this.deps.getSettings().learningMode);
 
     const promptText = [
       "Run Gravity sleep-time vault synthesis (see gravity-synthesize skill and its references/vault-patterns.md catalog).",
@@ -175,6 +178,11 @@ export class SynthesisScheduler {
       `- Do NOT read or propose edits for excluded folders (${ignoredFolders.join(", ") || "none"}) or notes carrying excluded tags (${ignoredTags.join(", ") || "none"}).`,
       "- Honor prior user rejections, reverts, and edits below.",
       `- Any new playbook proposal must target \`${agentFolder}/playbooks/<slug>.md\` and stay <= 3 focused sections.`,
+      ...(learningMode
+        ? [
+            "- LEARNING MODE ENABLED: For every proposal, populate `learningExplanation` with a friendly one-sentence plain-language explanation of why the link, template, folder, or frontmatter change helps, written for someone learning Obsidian.",
+          ]
+        : []),
       "",
       `Vault notes (${allNotes.length} shown${excludedNoteCount > 0 ? `, ${excludedNoteCount} excluded by privacy rules` : ""}):`,
       allNotes.map((p) => `- ${p}`).join("\n") || "(empty vault)",
@@ -286,9 +294,16 @@ export class SynthesisScheduler {
 
       const combinedProposals = [...(result.proposals ?? []), ...localProposals];
       const filtered = applyStatsToProposals(combinedProposals, typeStats);
+      const learningMode = Boolean(this.deps.getSettings().learningMode);
+      const enrichedProposals = filtered.kept.map((p) =>
+        learningMode && !p.learningExplanation
+          ? { ...p, learningExplanation: getLearningExplanation(p) }
+          : p
+      );
+
       const adjustedResult: SynthesisResult = {
         ...result,
-        proposals: filtered.kept,
+        proposals: enrichedProposals,
         usage: effectiveUsage,
         ...(filtered.suppressed.length > 0
           ? {

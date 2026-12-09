@@ -13,6 +13,7 @@ export interface GravitySettings {
   staleNoteDays: number;
   contextualSuggestions: boolean;
   contextualModelFallback: boolean;
+  learningMode: boolean;
   ignoredFolders: string[];
   ignoredTags: string[];
   enableGitVersioning: boolean;
@@ -31,6 +32,7 @@ export const DEFAULT_SETTINGS: GravitySettings = {
   staleNoteDays: 90,
   contextualSuggestions: true,
   contextualModelFallback: true,
+  learningMode: false,
   ignoredFolders: [".obsidian", ".trash", "_gravity"],
   ignoredTags: ["#private"],
   enableGitVersioning: false,
@@ -96,6 +98,7 @@ export interface Proposal {
   type: ProposalType;
   title: string;
   rationale: string;
+  learningExplanation?: string;
   confidence: number;
   targetPath: string;
   operation: ProposalOperation;

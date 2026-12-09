@@ -493,3 +493,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.gravity-learning-tip {
+  border-left: 3px solid var(--interactive-accent);
+  background: var(--background-primary);
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: var(--font-ui-smaller);
+  line-height: 1.4;
+}

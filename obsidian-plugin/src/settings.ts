@@ -228,6 +228,20 @@ export class GravitySettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("Learning mode (Obsidian tips)")
+      .setDesc(
+        "Show a one-sentence plain-language explanation on every proposal describing why the link, template, folder, or frontmatter change helps, written for someone learning Obsidian."
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.learningMode)
+          .onChange(async (value) => {
+            this.plugin.settings.learningMode = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName("Git-version agent memory")
       .setDesc("Automatically commit `_gravity/` updates if `_gravity/` is initialized as a Git repo.")
       .addToggle((toggle) =>

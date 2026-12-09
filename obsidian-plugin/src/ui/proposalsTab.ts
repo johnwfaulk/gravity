@@ -1,6 +1,7 @@
 import { Notice } from "obsidian";
 import type GravityPlugin from "../main";
 import { computeProposalTypeStats } from "../memory/feedbackStats";
+import { getLearningExplanation } from "../memory/learningExplainer";
 import type { Proposal } from "../types";
 
 export class ProposalsTab {
@@ -131,6 +132,12 @@ export class ProposalsTab {
 
     card.createEl("div", { cls: "gravity-proposal-title", text: proposal.title });
     card.createEl("div", { cls: "gravity-proposal-rationale", text: proposal.rationale });
+
+    if (this.plugin.settings.learningMode) {
+      const tip = card.createDiv({ cls: "gravity-learning-tip" });
+      tip.createEl("strong", { text: "Why this helps: " });
+      tip.appendText(getLearningExplanation(proposal));
+    }
 
     const targetRow = card.createDiv({ cls: "gravity-proposal-target" });
     const targetLink = targetRow.createEl("a", {

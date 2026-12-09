@@ -70,6 +70,10 @@
           },
           "title": { "type": "string" },
           "rationale": { "type": "string" },
+          "learningExplanation": {
+            "type": "string",
+            "description": "Optional one-sentence plain-language explanation for someone learning Obsidian."
+          },
           "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
           "targetPath": { "type": "string" },
           "operation": {
