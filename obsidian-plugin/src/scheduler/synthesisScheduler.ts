@@ -6,7 +6,11 @@ import {
   formatStatsGuidanceForPrompt,
 } from "../memory/feedbackStats";
 import type { ProposalStore } from "../memory/proposalStore";
-import { buildOrphanProposals, type VaultNoteSnapshot } from "../memory/vaultAnalyzer";
+import {
+  buildDuplicateProposals,
+  buildOrphanProposals,
+  type VaultNoteSnapshot,
+} from "../memory/vaultAnalyzer";
 import type { VaultMemoryManager } from "../memory/vaultBootstrap";
 import type {
   GravitySettings,
@@ -271,7 +275,10 @@ export class SynthesisScheduler {
       const localProposals: SynthesisResult["proposals"] = [];
       if (this.deps.listVaultNoteSnapshots) {
         const snapshots = await this.deps.listVaultNoteSnapshots();
-        localProposals.push(...buildOrphanProposals(snapshots, { maxProposals: 3 }));
+        localProposals.push(
+          ...buildOrphanProposals(snapshots, { maxProposals: 3 }),
+          ...buildDuplicateProposals(snapshots, { maxProposals: 2 })
+        );
       }
 
       const combinedProposals = [...(result.proposals ?? []), ...localProposals];

@@ -4,7 +4,11 @@ import { EventJournal } from "./memory/eventJournal";
 import { computeMoveImpact, type MoveImpactReport } from "./memory/moveImpact";
 import { evaluateNoteExclusion, type ExclusionDecision } from "./memory/privacyFilter";
 import { ProposalStore, type VaultFileAdapter } from "./memory/proposalStore";
-import { buildOrphanProposals, type VaultNoteSnapshot } from "./memory/vaultAnalyzer";
+import {
+  buildDuplicateProposals,
+  buildOrphanProposals,
+  type VaultNoteSnapshot,
+} from "./memory/vaultAnalyzer";
 import { VaultMemoryManager } from "./memory/vaultBootstrap";
 import { SynthesisScheduler } from "./scheduler/synthesisScheduler";
 import { GravitySettingTab } from "./settings";
@@ -140,6 +144,12 @@ export default class GravityPlugin extends Plugin {
       callback: () => void this.runLocalAuditCommand("orphans"),
     });
 
+    this.addCommand({
+      id: "gravity-find-duplicates",
+      name: "Find Duplicate or Near-Duplicate Notes",
+      callback: () => void this.runLocalAuditCommand("duplicates"),
+    });
+
     this.addSettingTab(new GravitySettingTab(this.app, this));
 
     // Observe vault changes quietly (zero folders created on startup)
@@ -252,11 +262,14 @@ export default class GravityPlugin extends Plugin {
     );
   }
 
-  async runLocalAuditCommand(kind: "orphans"): Promise<void> {
+  async runLocalAuditCommand(kind: "orphans" | "duplicates"): Promise<void> {
     const snapshots = await this.readIncludedVaultSnapshots();
-    const generated = kind === "orphans" ? buildOrphanProposals(snapshots) : [];
+    const generated =
+      kind === "orphans"
+        ? buildOrphanProposals(snapshots)
+        : buildDuplicateProposals(snapshots);
     if (generated.length === 0) {
-      new Notice("Gravity: no unlinked orphan notes needing proposals right now.");
+      new Notice(`Gravity: no ${kind} proposals needed right now.`);
       return;
     }
     if (this.settings.dryRun) {
@@ -271,7 +284,7 @@ export default class GravityPlugin extends Plugin {
     }
     const added = this.proposals.addProposals(generated);
     new Notice(
-      `Gravity: queued ${added.length} orphan-note proposal${added.length === 1 ? "" : "s"} for review.`
+      `Gravity: queued ${added.length} ${kind} proposal${added.length === 1 ? "" : "s"} for review.`
     );
     const view = await this.activateView();
     view?.switchTab("proposals");

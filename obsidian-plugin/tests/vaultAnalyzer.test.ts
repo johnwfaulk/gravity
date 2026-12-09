@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildDuplicateProposals,
   buildOrphanProposals,
+  findNearDuplicatePairs,
   findOrphanNotes,
   type VaultNoteSnapshot,
 } from "../src/memory/vaultAnalyzer";
@@ -56,5 +58,58 @@ describe("vaultAnalyzer — orphan notes", () => {
     expect(proposals[0].operation.content).toContain("[[Pasta]]");
     expect(proposals[0].operation.content).toContain("[[Risotto]]");
     expect(proposals[0].operation.content).toContain("[[Tiramisu]]");
+  });
+});
+
+describe("vaultAnalyzer — duplicate and near-duplicate notes", () => {
+  const nowMs = Date.parse("2026-12-09T12:00:00Z");
+
+  it("proposes manual merge-review for high-overlap duplicates and never auto-merges or deletes", () => {
+    const notes: VaultNoteSnapshot[] = [
+      {
+        path: "Espresso Recipe.md",
+        content: "Use 18g finely ground medium roast coffee beans, 93C water, 9 bar pressure, 36g yield in 28 seconds.",
+        mtimeMs: nowMs,
+      },
+      {
+        path: "Espresso Recipe Copy.md",
+        content: "Use 18g finely ground medium roast coffee beans, 93C water, 9 bar pressure, 36g yield in 29 seconds.",
+        mtimeMs: nowMs - 1000,
+      },
+    ];
+
+    const pairs = findNearDuplicatePairs(notes);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0].recommendation).toBe("merge-review");
+
+    const proposals = buildDuplicateProposals(notes);
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].type).toBe("merge-or-link-duplicate");
+    expect(proposals[0].operation.kind).toBe("append");
+    expect(proposals[0].rationale).toContain("never auto-merges");
+    expect(proposals[0].operation.content).toContain("[[Espresso Recipe Copy]]");
+  });
+
+  it("proposes cross-linking for moderate near-duplicates unless already linked", () => {
+    const notes: VaultNoteSnapshot[] = [
+      {
+        path: "React State Guide.md",
+        content: "Managing React component state hooks reducers context performance memoization.",
+        mtimeMs: nowMs,
+      },
+      {
+        path: "Frontend State Notes.md",
+        content: "React component state hooks reducers context patterns architecture testing.",
+        mtimeMs: nowMs - 500,
+      },
+    ];
+
+    const proposals = buildDuplicateProposals(notes);
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].operation.content).toContain("[[Frontend State Notes]]");
+
+    // Once linked, moderate cross-link pair is no longer proposed
+    notes[0].content += "\nSee [[Frontend State Notes]].";
+    expect(buildDuplicateProposals(notes)).toHaveLength(0);
   });
 });

@@ -21,6 +21,15 @@ export interface OrphanNoteInfo {
   sharedTags: string[];
 }
 
+export interface DuplicatePairInfo {
+  primaryPath: string;
+  secondaryPath: string;
+  similarity: number;
+  titleSimilarity: number;
+  sharedTerms: string[];
+  recommendation: "merge-review" | "cross-link";
+}
+
 const STOPWORDS = new Set([
   "the", "and", "for", "that", "this", "with", "from", "have", "were", "been",
   "they", "their", "what", "when", "where", "which", "while", "about", "into",
@@ -268,4 +277,124 @@ export function buildOrphanProposals(
   }
 
   return proposals;
+}
+
+/**
+ * Detects duplicate or near-duplicate note pairs using normalized body + title
+ * token overlap. Never modifies or auto-merges any note.
+ */
+export function findNearDuplicatePairs(
+  notes: VaultNoteSnapshot[],
+  options?: { minSimilarity?: number; maxPairs?: number }
+): DuplicatePairInfo[] {
+  const minSimilarity = options?.minSimilarity ?? 0.45;
+  const maxPairs = options?.maxPairs ?? 5;
+  const graph = buildLinkGraph(notes);
+
+  const prepared = notes.map((note) => ({
+    note,
+    bodyTokens: tokenizeText(stripFrontmatter(note.content)),
+    titleTokens: tokenizeText(noteBasename(note.path)),
+  }));
+
+  const pairs: DuplicatePairInfo[] = [];
+
+  for (let i = 0; i < prepared.length; i++) {
+    const a = prepared[i];
+    if (a.bodyTokens.size < 4 && a.titleTokens.size < 2) continue;
+
+    for (let j = i + 1; j < prepared.length; j++) {
+      const b = prepared[j];
+      if (b.bodyTokens.size < 4 && b.titleTokens.size < 2) continue;
+
+      const bodySim = jaccardSimilarity(a.bodyTokens, b.bodyTokens);
+      const titleSim = jaccardSimilarity(a.titleTokens, b.titleTokens);
+      const combined = Math.min(
+        1,
+        Math.max(bodySim.score, bodySim.score * 0.7 + titleSim.score * 0.3)
+      );
+
+      if (combined < minSimilarity) continue;
+
+      // Skip moderate near-duplicates that are already cross-linked
+      const alreadyLinked =
+        graph.outbound.get(a.note.path)?.has(b.note.path) ||
+        graph.outbound.get(b.note.path)?.has(a.note.path);
+      const recommendation: DuplicatePairInfo["recommendation"] =
+        combined >= 0.75 ? "merge-review" : "cross-link";
+      if (recommendation === "cross-link" && alreadyLinked) continue;
+
+      const aIsPrimary =
+        a.note.content.length >= b.note.content.length
+          ? true
+          : a.note.mtimeMs > b.note.mtimeMs;
+      const primary = aIsPrimary ? a.note : b.note;
+      const secondary = aIsPrimary ? b.note : a.note;
+
+      pairs.push({
+        primaryPath: primary.path,
+        secondaryPath: secondary.path,
+        similarity: Math.round(combined * 100) / 100,
+        titleSimilarity: Math.round(titleSim.score * 100) / 100,
+        sharedTerms: bodySim.shared.slice(0, 6),
+        recommendation,
+      });
+    }
+  }
+
+  return pairs
+    .sort((x, y) => y.similarity - x.similarity || x.primaryPath.localeCompare(y.primaryPath))
+    .slice(0, maxPairs);
+}
+
+/**
+ * Generates reviewable `merge-or-link-duplicate` proposals for duplicate or
+ * near-duplicate notes. Strictly never auto-merges or deletes notes.
+ */
+export function buildDuplicateProposals(
+  notes: VaultNoteSnapshot[],
+  options?: { maxProposals?: number; minSimilarity?: number }
+): Array<Omit<Proposal, "status" | "createdAt">> {
+  const pairs = findNearDuplicatePairs(notes, {
+    minSimilarity: options?.minSimilarity,
+    maxPairs: options?.maxProposals ?? 5,
+  });
+
+  return pairs.map((pair) => {
+    const primaryName = noteBasename(pair.primaryPath);
+    const secondaryName = noteBasename(pair.secondaryPath);
+    const pct = Math.round(pair.similarity * 100);
+    const slug = `${primaryName}-${secondaryName}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .slice(0, 48);
+
+    if (pair.recommendation === "merge-review") {
+      return {
+        id: `dup-merge-${slug}`,
+        type: "merge-or-link-duplicate",
+        title: `Review duplicate: "${primaryName}" & "${secondaryName}" (${pct}% overlap)`,
+        rationale: `"${primaryName}" and "${secondaryName}" share ${pct}% vocabulary overlap (${pair.sharedTerms.slice(0, 4).join(", ")}). Gravity never auto-merges—approving adds a merge-review link so you can consolidate manually.`,
+        confidence: Math.min(0.95, Math.max(0.8, pair.similarity)),
+        targetPath: pair.primaryPath,
+        operation: {
+          kind: "append",
+          content: `> [!note] Potential duplicate to merge\n> Review [[${secondaryName}]] (${pct}% overlap) and consolidate overlapping sections before archiving the duplicate.`,
+        },
+      };
+    }
+
+    return {
+      id: `dup-link-${slug}`,
+      type: "merge-or-link-duplicate",
+      title: `Cross-link near-duplicate notes "${primaryName}" & "${secondaryName}"`,
+      rationale: `"${primaryName}" and "${secondaryName}" have ${pct}% content overlap (${pair.sharedTerms.slice(0, 4).join(", ")}) without linking to each other yet.`,
+      confidence: Math.min(0.88, Math.max(0.76, pair.similarity + 0.15)),
+      targetPath: pair.primaryPath,
+      operation: {
+        kind: "append",
+        content: `## Related\n- [[${secondaryName}]] (overlapping topic — consider cross-referencing or merging)`,
+      },
+    };
+  });
 }
