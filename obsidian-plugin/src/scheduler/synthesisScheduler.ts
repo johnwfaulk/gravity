@@ -9,6 +9,7 @@ import type { ProposalStore } from "../memory/proposalStore";
 import type { VaultMemoryManager } from "../memory/vaultBootstrap";
 import type {
   GravitySettings,
+  RunUsageMetrics,
   SynthesisPayloadPreview,
   SynthesisResult,
 } from "../types";
@@ -230,16 +231,43 @@ export class SynthesisScheduler {
       const allFeedback = this.deps.memory.readRecentFeedback(200);
       const typeStats = computeProposalTypeStats(allFeedback);
 
-      const result = await this.deps.bridge.runStructuredJob<SynthesisResult>(payload.promptText, {
+      let result: SynthesisResult;
+      let bridgeUsage: RunUsageMetrics | undefined;
+      const jobOpts = {
         cwd: this.deps.vaultRoot,
         jsonSchema: this.deps.getSettings().schemaPathOverride || SYNTHESIS_JSON_SCHEMA,
         timeoutMs: 180_000,
-      });
+      };
+      if (typeof this.deps.bridge.runStructuredJobWithUsage === "function") {
+        const wrapped = await this.deps.bridge.runStructuredJobWithUsage<SynthesisResult>(
+          payload.promptText,
+          jobOpts
+        );
+        result = wrapped.data;
+        bridgeUsage = wrapped.usage;
+      } else {
+        result = await this.deps.bridge.runStructuredJob<SynthesisResult>(
+          payload.promptText,
+          jobOpts
+        );
+      }
+
+      const responseChars = JSON.stringify(result).length;
+      const effectiveUsage: RunUsageMetrics = bridgeUsage?.totalTokens !== undefined
+        ? bridgeUsage
+        : {
+            ...(bridgeUsage ?? {}),
+            inputTokens: Math.ceil(payload.promptText.length / 4),
+            outputTokens: Math.ceil(responseChars / 4),
+            totalTokens: Math.ceil((payload.promptText.length + responseChars) / 4),
+            estimated: true,
+          };
 
       const filtered = applyStatsToProposals(result.proposals ?? [], typeStats);
       const adjustedResult: SynthesisResult = {
         ...result,
         proposals: filtered.kept,
+        usage: effectiveUsage,
         ...(filtered.suppressed.length > 0
           ? {
               suppressedProposals: filtered.suppressed.map((s) => ({
@@ -257,6 +285,14 @@ export class SynthesisScheduler {
           dryRun: true,
         };
       }
+
+      this.deps.memory.recordRunUsage({
+        ts: new Date().toISOString(),
+        kind: "synthesis",
+        promptChars: payload.promptText.length,
+        responseChars,
+        ...effectiveUsage,
+      });
 
       if (adjustedResult.vaultShapeInsight?.trim()) {
         this.deps.memory.saveVaultShapeInsight(adjustedResult.vaultShapeInsight);
@@ -310,11 +346,43 @@ export class SynthesisScheduler {
         JSON.stringify(feedback, null, 2),
       ].join("\n");
 
-      const result = await this.deps.bridge.runStructuredJob<SynthesisResult>(prompt, {
+      let result: SynthesisResult;
+      let bridgeUsage: RunUsageMetrics | undefined;
+      const jobOpts = {
         cwd: this.deps.vaultRoot,
         jsonSchema: this.deps.getSettings().schemaPathOverride || SYNTHESIS_JSON_SCHEMA,
         timeoutMs: 180_000,
+      };
+      if (typeof this.deps.bridge.runStructuredJobWithUsage === "function") {
+        const wrapped = await this.deps.bridge.runStructuredJobWithUsage<SynthesisResult>(
+          prompt,
+          jobOpts
+        );
+        result = wrapped.data;
+        bridgeUsage = wrapped.usage;
+      } else {
+        result = await this.deps.bridge.runStructuredJob<SynthesisResult>(prompt, jobOpts);
+      }
+
+      const responseChars = JSON.stringify(result).length;
+      const effectiveUsage: RunUsageMetrics =
+        bridgeUsage?.totalTokens !== undefined
+          ? bridgeUsage
+          : {
+              ...(bridgeUsage ?? {}),
+              inputTokens: Math.ceil(prompt.length / 4),
+              outputTokens: Math.ceil(responseChars / 4),
+              totalTokens: Math.ceil((prompt.length + responseChars) / 4),
+              estimated: true,
+            };
+      this.deps.memory.recordRunUsage({
+        ts: new Date().toISOString(),
+        kind: "evolution",
+        promptChars: prompt.length,
+        responseChars,
+        ...effectiveUsage,
       });
+      result = { ...result, usage: effectiveUsage };
 
       if (Array.isArray(result.memoryUpdates) && result.memoryUpdates.length > 0) {
         await this.deps.memory.applyMemoryUpdates(result.memoryUpdates);

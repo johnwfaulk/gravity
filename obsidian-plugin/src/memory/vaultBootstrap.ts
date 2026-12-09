@@ -10,7 +10,28 @@ import type {
   MemoryOrigin,
   MemorySectionKey,
   MemoryUpdate,
+  RunUsageMetrics,
+  RunUsageRecord,
 } from "../types";
+
+export function formatUsageSummary(usage: RunUsageMetrics): string {
+  const parts: string[] = [];
+  if (usage.totalTokens !== undefined) {
+    const prefix = usage.estimated ? "~" : "";
+    const detail =
+      usage.inputTokens !== undefined && usage.outputTokens !== undefined
+        ? ` (${usage.inputTokens} in / ${usage.outputTokens} out)`
+        : "";
+    parts.push(`${prefix}${usage.totalTokens} tok${detail}${usage.estimated ? " est." : ""}`);
+  }
+  if (usage.estimatedCostUsd !== undefined) {
+    parts.push(`$${usage.estimatedCostUsd.toFixed(4)}`);
+  }
+  if (usage.durationSeconds !== undefined) {
+    parts.push(`${usage.durationSeconds.toFixed(1)}s`);
+  }
+  return parts.join(" · ") || "usage unavailable";
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -461,6 +482,30 @@ export class VaultMemoryManager {
       }
     }
     return records;
+  }
+
+  recordRunUsage(record: RunUsageRecord): void {
+    const usageFile = path.join(this.getStateDir(), "usage.jsonl");
+    fs.appendFileSync(usageFile, JSON.stringify(record) + "\n", "utf8");
+  }
+
+  readRecentUsage(limit = 10): RunUsageRecord[] {
+    const usageFile = path.join(this.getStateDir(), "usage.jsonl");
+    if (!fs.existsSync(usageFile)) return [];
+    const lines = fs
+      .readFileSync(usageFile, "utf8")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const records: RunUsageRecord[] = [];
+    for (const line of lines.slice(-limit)) {
+      try {
+        records.push(JSON.parse(line) as RunUsageRecord);
+      } catch {
+        // skip malformed
+      }
+    }
+    return records.reverse();
   }
 
   async editMemoryBullet(

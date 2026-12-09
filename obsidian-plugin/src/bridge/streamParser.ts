@@ -1,4 +1,88 @@
-import type { AgyStreamEvent } from "../types";
+import type { AgyStreamEvent, RunUsageMetrics } from "../types";
+
+function readNumber(obj: Record<string, unknown> | undefined, keys: string[]): number | undefined {
+  if (!obj) return undefined;
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === "number" && Number.isFinite(val)) {
+      return val;
+    }
+  }
+  return undefined;
+}
+
+export function extractUsageMetrics(
+  envelope: Record<string, unknown> | undefined
+): RunUsageMetrics | undefined {
+  if (!envelope || typeof envelope !== "object") return undefined;
+
+  const nestedResult =
+    envelope.result && typeof envelope.result === "object"
+      ? (envelope.result as Record<string, unknown>)
+      : undefined;
+  const usageObj =
+    (envelope.usage && typeof envelope.usage === "object"
+      ? (envelope.usage as Record<string, unknown>)
+      : undefined) ??
+    (nestedResult?.usage && typeof nestedResult.usage === "object"
+      ? (nestedResult.usage as Record<string, unknown>)
+      : undefined) ??
+    (envelope.token_usage && typeof envelope.token_usage === "object"
+      ? (envelope.token_usage as Record<string, unknown>)
+      : undefined) ??
+    (nestedResult?.token_usage && typeof nestedResult.token_usage === "object"
+      ? (nestedResult.token_usage as Record<string, unknown>)
+      : undefined);
+
+  const inputTokens =
+    readNumber(usageObj, ["input_tokens", "prompt_tokens", "inputTokens", "promptTokens"]) ??
+    readNumber(nestedResult, ["input_tokens", "prompt_tokens"]) ??
+    readNumber(envelope, ["input_tokens", "prompt_tokens"]);
+  const outputTokens =
+    readNumber(usageObj, ["output_tokens", "completion_tokens", "outputTokens", "completionTokens"]) ??
+    readNumber(nestedResult, ["output_tokens", "completion_tokens"]) ??
+    readNumber(envelope, ["output_tokens", "completion_tokens"]);
+  const rawTotal =
+    readNumber(usageObj, ["total_tokens", "totalTokens"]) ??
+    readNumber(nestedResult, ["total_tokens"]) ??
+    readNumber(envelope, ["total_tokens"]);
+  const totalTokens =
+    rawTotal ??
+    (inputTokens !== undefined || outputTokens !== undefined
+      ? (inputTokens ?? 0) + (outputTokens ?? 0)
+      : undefined);
+  const estimatedCostUsd =
+    readNumber(usageObj, ["cost_usd", "total_cost_usd", "estimated_cost_usd", "costUsd"]) ??
+    readNumber(nestedResult, ["cost_usd", "total_cost_usd", "estimated_cost_usd"]) ??
+    readNumber(envelope, ["cost_usd", "total_cost_usd", "estimated_cost_usd"]);
+  const durationSeconds =
+    readNumber(nestedResult, ["duration_seconds", "durationSeconds"]) ??
+    readNumber(envelope, ["duration_seconds", "durationSeconds"]);
+  const model =
+    (typeof usageObj?.model === "string" ? usageObj.model : undefined) ??
+    (typeof nestedResult?.model === "string" ? nestedResult.model : undefined) ??
+    (typeof envelope.model === "string" ? envelope.model : undefined);
+
+  if (
+    inputTokens === undefined &&
+    outputTokens === undefined &&
+    totalTokens === undefined &&
+    estimatedCostUsd === undefined &&
+    durationSeconds === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(totalTokens !== undefined ? { totalTokens } : {}),
+    ...(estimatedCostUsd !== undefined ? { estimatedCostUsd } : {}),
+    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    ...(model ? { model } : {}),
+    estimated: false,
+  };
+}
 
 /**
  * Line-buffered NDJSON parser for `agy --output-format stream-json`.
@@ -86,6 +170,7 @@ export class AgyStreamParser {
     if (eventType === "result") {
       const res = (raw.result ?? {}) as Record<string, unknown>;
       const status = res.status === "SUCCESS" ? "SUCCESS" : "ERROR";
+      const usage = extractUsageMetrics(raw);
       return {
         type: "result",
         conversationId: String(res.conversation_id ?? raw.conversation_id ?? ""),
@@ -94,6 +179,7 @@ export class AgyStreamParser {
         error: typeof res.error === "string" && res.error ? res.error : undefined,
         durationSeconds:
           typeof res.duration_seconds === "number" ? res.duration_seconds : undefined,
+        ...(usage ? { usage } : {}),
       };
     }
 
@@ -102,10 +188,13 @@ export class AgyStreamParser {
 }
 
 /**
- * Extracts a structured JSON payload from `agy -p ... --output-format json --json-schema ...`.
- * Supports both wrapped `{"result": {"response": "..."}}` and direct JSON responses.
+ * Extracts a structured JSON payload AND optional bridge usage metrics from
+ * `agy -p ... --output-format json --json-schema ...`.
  */
-export function extractStructuredJson<T>(rawStdout: string): T {
+export function extractStructuredJsonWithUsage<T>(rawStdout: string): {
+  data: T;
+  usage?: RunUsageMetrics;
+} {
   const trimmed = rawStdout.trim();
   if (!trimmed) {
     throw new Error("Empty output from agy structured job.");
@@ -115,11 +204,12 @@ export function extractStructuredJson<T>(rawStdout: string): T {
   try {
     const parsed = JSON.parse(trimmed) as Record<string, unknown>;
     if (parsed && typeof parsed === "object") {
+      const usage = extractUsageMetrics(parsed);
       if (parsed.status === "ERROR") {
         throw new Error(String(parsed.error ?? "agy returned ERROR status"));
       }
       if (parsed.structured_output && typeof parsed.structured_output === "object") {
-        return parsed.structured_output as T;
+        return { data: parsed.structured_output as T, ...(usage ? { usage } : {}) };
       }
       if ("result" in parsed && parsed.result && typeof parsed.result === "object") {
         const res = parsed.result as Record<string, unknown>;
@@ -127,37 +217,47 @@ export function extractStructuredJson<T>(rawStdout: string): T {
           throw new Error(String(res.error ?? "agy returned ERROR status"));
         }
         if (res.structured_output && typeof res.structured_output === "object") {
-          return res.structured_output as T;
+          return { data: res.structured_output as T, ...(usage ? { usage } : {}) };
         }
         if (typeof res.response === "string") {
-          return parsePossiblyFencedJson<T>(res.response);
+          return { data: parsePossiblyFencedJson<T>(res.response), ...(usage ? { usage } : {}) };
         }
       }
       if (typeof parsed.response === "string") {
-        return parsePossiblyFencedJson<T>(parsed.response);
+        return { data: parsePossiblyFencedJson<T>(parsed.response), ...(usage ? { usage } : {}) };
       }
+      return { data: parsed as T, ...(usage ? { usage } : {}) };
     }
-    return parsed as T;
+    return { data: parsed as T };
   } catch (err) {
     // Fallback: parse last JSON line if stdout included warnings before JSON
     const lines = trimmed.split("\n").map((l) => l.trim()).filter(Boolean);
     for (let i = lines.length - 1; i >= 0; i--) {
       if (lines[i].startsWith("{")) {
         const parsed = JSON.parse(lines[i]) as Record<string, unknown>;
+        const usage = extractUsageMetrics(parsed);
         if (parsed && typeof parsed === "object" && "result" in parsed) {
           const res = parsed.result as Record<string, unknown>;
           if (res.status === "ERROR") {
             throw new Error(String(res.error ?? "agy returned ERROR status"));
           }
           if (typeof res.response === "string") {
-            return parsePossiblyFencedJson<T>(res.response);
+            return { data: parsePossiblyFencedJson<T>(res.response), ...(usage ? { usage } : {}) };
           }
         }
-        return parsed as T;
+        return { data: parsed as T, ...(usage ? { usage } : {}) };
       }
     }
     throw err;
   }
+}
+
+/**
+ * Extracts a structured JSON payload from `agy -p ... --output-format json --json-schema ...`.
+ * Supports both wrapped `{"result": {"response": "..."}}` and direct JSON responses.
+ */
+export function extractStructuredJson<T>(rawStdout: string): T {
+  return extractStructuredJsonWithUsage<T>(rawStdout).data;
 }
 
 function parsePossiblyFencedJson<T>(text: string): T {

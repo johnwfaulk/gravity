@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import type { AgyStreamEvent, GravitySettings } from "../types";
-import { AgyStreamParser, extractStructuredJson } from "./streamParser";
+import type { AgyStreamEvent, GravitySettings, RunUsageMetrics } from "../types";
+import { AgyStreamParser, extractStructuredJsonWithUsage } from "./streamParser";
 
 export interface ChatTurnOptions {
   cwd: string;
@@ -14,6 +14,7 @@ export interface ChatTurnOptions {
 export interface ChatTurnResult {
   conversationId: string;
   response: string;
+  usage?: RunUsageMetrics;
 }
 
 export interface StructuredJobOptions {
@@ -102,6 +103,7 @@ export class AgyBridge {
       let finalResponse = "";
       let stderrText = "";
       let resultError: string | undefined;
+      let resultUsage: RunUsageMetrics | undefined;
 
       const onAbort = () => {
         child.kill("SIGTERM");
@@ -117,6 +119,7 @@ export class AgyBridge {
           } else if (ev.type === "result") {
             if (ev.conversationId) conversationId = ev.conversationId;
             if (ev.response) finalResponse = ev.response;
+            if (ev.usage) resultUsage = ev.usage;
             if (ev.status === "ERROR") resultError = ev.error ?? "Unknown agy error";
           }
           options.onEvent(ev);
@@ -156,12 +159,21 @@ export class AgyBridge {
         resolve({
           conversationId,
           response: finalResponse || accumulatedText,
+          ...(resultUsage ? { usage: resultUsage } : {}),
         });
       });
     });
   }
 
   async runStructuredJob<T>(prompt: string, options: StructuredJobOptions): Promise<T> {
+    const { data } = await this.runStructuredJobWithUsage<T>(prompt, options);
+    return data;
+  }
+
+  async runStructuredJobWithUsage<T>(
+    prompt: string,
+    options: StructuredJobOptions
+  ): Promise<{ data: T; usage?: RunUsageMetrics }> {
     const settings = this.getSettings();
     const bin = this.resolveBinary();
     const args: string[] = [
@@ -211,7 +223,7 @@ export class AgyBridge {
           return;
         }
         try {
-          const parsed = extractStructuredJson<T>(stdout);
+          const parsed = extractStructuredJsonWithUsage<T>(stdout);
           resolve(parsed);
         } catch (err) {
           reject(

@@ -1,7 +1,7 @@
 import { Component, MarkdownRenderer } from "obsidian";
 import type GravityPlugin from "../main";
 import { computeProposalTypeStats } from "../memory/feedbackStats";
-import { BRAIN_CHAR_BUDGET } from "../memory/vaultBootstrap";
+import { BRAIN_CHAR_BUDGET, formatUsageSummary } from "../memory/vaultBootstrap";
 
 export class BrainTab {
   private container: HTMLElement;
@@ -171,6 +171,21 @@ export class BrainTab {
         a.addEventListener("click", (e) => {
           e.preventDefault();
           void this.plugin.app.workspace.openLinkText(d.relPath, "", false);
+        });
+      }
+    }
+
+    // Per-run token / cost estimates
+    const recentUsage = this.plugin.memory.readRecentUsage(8);
+    if (recentUsage.length > 0) {
+      const usageSec = this.container.createDiv({ cls: "gravity-brain-section" });
+      usageSec.createEl("h4", { text: "Recent Run Usage" });
+      const ul = usageSec.createEl("ul", { cls: "gravity-link-list" });
+      for (const u of recentUsage) {
+        const when = u.ts.slice(0, 16).replace("T", " ");
+        ul.createEl("li", {
+          cls: "gravity-muted",
+          text: `${when} · ${u.kind} — ${formatUsageSummary(u)}`,
         });
       }
     }

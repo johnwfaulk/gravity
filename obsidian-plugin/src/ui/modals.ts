@@ -1,4 +1,5 @@
 import { App, Modal, Notice } from "obsidian";
+import { formatUsageSummary } from "../memory/vaultBootstrap";
 import type { SynthesisPayloadPreview, SynthesisResult } from "../types";
 
 export class PayloadPreviewModal extends Modal {
@@ -180,6 +181,13 @@ export class DryRunResultModal extends Modal {
       cls: "gravity-impact-warning",
       text: "Dry run — nothing was queued, written to your vault, or saved to memory.",
     });
+
+    if (this.result.usage) {
+      contentEl.createEl("p", {
+        cls: "gravity-muted",
+        text: `Run usage: ${formatUsageSummary(this.result.usage)}`,
+      });
+    }
 
     if (this.result.summary) {
       contentEl.createEl("h4", { text: "Summary" });

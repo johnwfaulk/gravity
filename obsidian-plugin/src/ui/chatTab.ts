@@ -1,10 +1,13 @@
 import { Component, MarkdownRenderer, Notice } from "obsidian";
 import type GravityPlugin from "../main";
+import { formatUsageSummary } from "../memory/vaultBootstrap";
+import type { RunUsageMetrics } from "../types";
 
 interface ChatMessage {
   role: "user" | "assistant" | "system";
   text: string;
   status?: string;
+  usage?: RunUsageMetrics;
 }
 
 export class ChatTab {
@@ -159,6 +162,12 @@ export class ChatTab {
       } else if (msg.status) {
         body.createEl("span", { cls: "gravity-status-pulse", text: msg.status });
       }
+      if (msg.usage) {
+        bubble.createEl("div", {
+          cls: "gravity-resolved-meta",
+          text: formatUsageSummary(msg.usage),
+        });
+      }
     }
 
     this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
@@ -225,6 +234,16 @@ export class ChatTab {
       }
       if (!assistantMsg.text && result.response) {
         assistantMsg.text = result.response;
+      }
+      if (result.usage) {
+        assistantMsg.usage = result.usage;
+        this.plugin.memory.recordRunUsage({
+          ts: new Date().toISOString(),
+          kind: "chat",
+          promptChars: fullPrompt.length,
+          responseChars: assistantMsg.text.length,
+          ...result.usage,
+        });
       }
       assistantMsg.status = undefined;
       this.renderMessages();

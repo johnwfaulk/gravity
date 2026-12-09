@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { AgyStreamParser, extractStructuredJson } from "../src/bridge/streamParser";
+import {
+  AgyStreamParser,
+  extractStructuredJson,
+  extractStructuredJsonWithUsage,
+} from "../src/bridge/streamParser";
 
 describe("AgyStreamParser", () => {
   it("parses real agy 1.5.27 stream-json events across split chunks", () => {
@@ -75,5 +79,52 @@ describe("extractStructuredJson", () => {
       result: { status: "ERROR", error: "quota exceeded" },
     });
     expect(() => extractStructuredJson(stdout)).toThrow(/quota exceeded/);
+  });
+
+  it("extracts token usage and cost estimates when exposed by the bridge", () => {
+    const stdout = JSON.stringify({
+      status: "SUCCESS",
+      duration_seconds: 2.4,
+      usage: {
+        input_tokens: 1200,
+        output_tokens: 350,
+        cost_usd: 0.0048,
+      },
+      structured_output: {
+        summary: "OK",
+        digestMarkdown: "",
+        memoryUpdates: [],
+        proposals: [],
+      },
+    });
+    const { data, usage } = extractStructuredJsonWithUsage<{ summary: string }>(stdout);
+    expect(data.summary).toBe("OK");
+    expect(usage).toEqual({
+      inputTokens: 1200,
+      outputTokens: 350,
+      totalTokens: 1550,
+      estimatedCostUsd: 0.0048,
+      durationSeconds: 2.4,
+      estimated: false,
+    });
+  });
+
+  it("attaches stream-json usage metrics on result events when present", () => {
+    const parser = new AgyStreamParser();
+    const events = parser.push(
+      '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"Done","duration_seconds":1.5,"usage":{"prompt_tokens":400,"completion_tokens":100,"total_cost_usd":0.0012}}}\n'
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "result",
+      usage: {
+        inputTokens: 400,
+        outputTokens: 100,
+        totalTokens: 500,
+        estimatedCostUsd: 0.0012,
+        durationSeconds: 1.5,
+        estimated: false,
+      },
+    });
   });
 });

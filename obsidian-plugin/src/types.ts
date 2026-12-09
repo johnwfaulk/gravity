@@ -139,6 +139,23 @@ export interface MemoryUpdate {
   pinned?: boolean;
 }
 
+export interface RunUsageMetrics {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  estimatedCostUsd?: number;
+  durationSeconds?: number;
+  model?: string;
+  estimated?: boolean;
+}
+
+export interface RunUsageRecord extends RunUsageMetrics {
+  ts: string;
+  kind: "synthesis" | "dry-run" | "evolution" | "chat" | "contextual";
+  promptChars: number;
+  responseChars: number;
+}
+
 export interface SynthesisResult {
   summary: string;
   vaultShapeInsight?: string;
@@ -150,6 +167,7 @@ export interface SynthesisResult {
     type: ProposalType;
     reason: string;
   }>;
+  usage?: RunUsageMetrics;
   dryRun?: boolean;
 }
 
@@ -192,12 +210,13 @@ export type AgyStreamEvent =
   | { type: "init"; conversationId: string; cwd?: string }
   | { type: "delta"; text: string; stepIndex?: number }
   | { type: "status"; stepType: string; state: string; stepIndex?: number }
-  | {
+    | {
       type: "result";
       conversationId: string;
       status: "SUCCESS" | "ERROR";
       response: string;
       error?: string;
       durationSeconds?: number;
+      usage?: RunUsageMetrics;
     }
   | { type: "error"; message: string };
