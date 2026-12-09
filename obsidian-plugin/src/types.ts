@@ -10,6 +10,7 @@ export interface GravitySettings {
   dryRun: boolean;
   maxPendingProposals: number;
   proposalExpiryDays: number;
+  staleNoteDays: number;
   ignoredFolders: string[];
   ignoredTags: string[];
   enableGitVersioning: boolean;
@@ -25,6 +26,7 @@ export const DEFAULT_SETTINGS: GravitySettings = {
   dryRun: false,
   maxPendingProposals: 10,
   proposalExpiryDays: 14,
+  staleNoteDays: 90,
   ignoredFolders: [".obsidian", ".trash", "_gravity"],
   ignoredTags: ["#private"],
   enableGitVersioning: false,

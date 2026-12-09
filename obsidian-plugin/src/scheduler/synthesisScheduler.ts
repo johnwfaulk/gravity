@@ -9,6 +9,7 @@ import type { ProposalStore } from "../memory/proposalStore";
 import {
   buildDuplicateProposals,
   buildOrphanProposals,
+  buildStaleNoteProposals,
   type VaultNoteSnapshot,
 } from "../memory/vaultAnalyzer";
 import type { VaultMemoryManager } from "../memory/vaultBootstrap";
@@ -275,9 +276,11 @@ export class SynthesisScheduler {
       const localProposals: SynthesisResult["proposals"] = [];
       if (this.deps.listVaultNoteSnapshots) {
         const snapshots = await this.deps.listVaultNoteSnapshots();
+        const staleDays = this.deps.getSettings().staleNoteDays || 90;
         localProposals.push(
           ...buildOrphanProposals(snapshots, { maxProposals: 3 }),
-          ...buildDuplicateProposals(snapshots, { maxProposals: 2 })
+          ...buildDuplicateProposals(snapshots, { maxProposals: 2 }),
+          ...buildStaleNoteProposals(snapshots, { staleDays, maxProposals: 2 })
         );
       }
 

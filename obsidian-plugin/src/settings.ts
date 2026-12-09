@@ -189,6 +189,21 @@ export class GravitySettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("Stale note threshold (days)")
+      .setDesc("Notes untouched for at least this many days that are still linked from recently active notes are surfaced for review.")
+      .addText((text) =>
+        text
+          .setPlaceholder("90")
+          .setValue(String(this.plugin.settings.staleNoteDays))
+          .onChange(async (value) => {
+            const parsed = Number.parseInt(value, 10);
+            this.plugin.settings.staleNoteDays =
+              Number.isFinite(parsed) && parsed >= 7 ? parsed : 90;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName("Git-version agent memory")
       .setDesc("Automatically commit `_gravity/` updates if `_gravity/` is initialized as a Git repo.")
       .addToggle((toggle) =>

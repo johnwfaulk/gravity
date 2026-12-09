@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildDuplicateProposals,
   buildOrphanProposals,
+  buildStaleNoteProposals,
   findNearDuplicatePairs,
   findOrphanNotes,
+  findStaleLinkedNotes,
   type VaultNoteSnapshot,
 } from "../src/memory/vaultAnalyzer";
 
@@ -111,5 +113,53 @@ describe("vaultAnalyzer — duplicate and near-duplicate notes", () => {
     // Once linked, moderate cross-link pair is no longer proposed
     notes[0].content += "\nSee [[Frontend State Notes]].";
     expect(buildDuplicateProposals(notes)).toHaveLength(0);
+  });
+});
+
+describe("vaultAnalyzer — stale linked notes", () => {
+  const nowMs = Date.parse("2026-12-09T12:00:00Z");
+  const daysAgo = (d: number) => nowMs - d * 86_400_000;
+
+  it("surfaces old untouched notes linked from active notes while ignoring unlinked old notes", () => {
+    const notes: VaultNoteSnapshot[] = [
+      {
+        path: "API Architecture.md",
+        content: "Old spec from last year.",
+        mtimeMs: daysAgo(150),
+      },
+      {
+        path: "Forgotten Draft.md",
+        content: "Old unlinked note nobody references.",
+        mtimeMs: daysAgo(200),
+      },
+      {
+        path: "Fresh Reference.md",
+        content: "Updated last week.",
+        mtimeMs: daysAgo(5),
+      },
+      {
+        path: "Current Sprint.md",
+        content: "Working on [[API Architecture]] and [[Fresh Reference]].",
+        mtimeMs: daysAgo(2),
+      },
+    ];
+
+    const stale = findStaleLinkedNotes(notes, { staleDays: 90, activeDays: 14, nowMs });
+    expect(stale).toHaveLength(1);
+    expect(stale[0]).toEqual({
+      path: "API Architecture.md",
+      daysUntouched: 150,
+      linkingActiveNotes: ["Current Sprint.md"],
+    });
+
+    const proposals = buildStaleNoteProposals(notes, { staleDays: 90, activeDays: 14, nowMs });
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({
+      type: "review-stale",
+      targetPath: "API Architecture.md",
+      operation: { kind: "append" },
+    });
+    expect(proposals[0].operation.content).toContain("150 days");
+    expect(proposals[0].operation.content).toContain("[[Current Sprint]]");
   });
 });

@@ -7,6 +7,7 @@ import { ProposalStore, type VaultFileAdapter } from "./memory/proposalStore";
 import {
   buildDuplicateProposals,
   buildOrphanProposals,
+  buildStaleNoteProposals,
   type VaultNoteSnapshot,
 } from "./memory/vaultAnalyzer";
 import { VaultMemoryManager } from "./memory/vaultBootstrap";
@@ -150,6 +151,12 @@ export default class GravityPlugin extends Plugin {
       callback: () => void this.runLocalAuditCommand("duplicates"),
     });
 
+    this.addCommand({
+      id: "gravity-find-stale",
+      name: "Find Stale Notes Linked from Active Notes",
+      callback: () => void this.runLocalAuditCommand("stale"),
+    });
+
     this.addSettingTab(new GravitySettingTab(this.app, this));
 
     // Observe vault changes quietly (zero folders created on startup)
@@ -262,12 +269,14 @@ export default class GravityPlugin extends Plugin {
     );
   }
 
-  async runLocalAuditCommand(kind: "orphans" | "duplicates"): Promise<void> {
+  async runLocalAuditCommand(kind: "orphans" | "duplicates" | "stale"): Promise<void> {
     const snapshots = await this.readIncludedVaultSnapshots();
     const generated =
       kind === "orphans"
         ? buildOrphanProposals(snapshots)
-        : buildDuplicateProposals(snapshots);
+        : kind === "duplicates"
+          ? buildDuplicateProposals(snapshots)
+          : buildStaleNoteProposals(snapshots, { staleDays: this.settings.staleNoteDays || 90 });
     if (generated.length === 0) {
       new Notice(`Gravity: no ${kind} proposals needed right now.`);
       return;

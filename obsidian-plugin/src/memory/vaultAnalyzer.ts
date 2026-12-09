@@ -30,6 +30,12 @@ export interface DuplicatePairInfo {
   recommendation: "merge-review" | "cross-link";
 }
 
+export interface StaleNoteInfo {
+  path: string;
+  daysUntouched: number;
+  linkingActiveNotes: string[];
+}
+
 const STOPWORDS = new Set([
   "the", "and", "for", "that", "this", "with", "from", "have", "were", "been",
   "they", "their", "what", "when", "where", "which", "while", "about", "into",
@@ -394,6 +400,108 @@ export function buildDuplicateProposals(
       operation: {
         kind: "append",
         content: `## Related\n- [[${secondaryName}]] (overlapping topic — consider cross-referencing or merging)`,
+      },
+    };
+  });
+}
+
+/**
+ * Finds notes untouched for at least `staleDays` that are linked from recently
+ * active notes (modified within `activeDays`).
+ */
+export function findStaleLinkedNotes(
+  notes: VaultNoteSnapshot[],
+  options?: {
+    staleDays?: number;
+    activeDays?: number;
+    nowMs?: number;
+    maxResults?: number;
+  }
+): StaleNoteInfo[] {
+  const staleDays = options?.staleDays ?? 90;
+  const activeDays = options?.activeDays ?? 14;
+  const nowMs = options?.nowMs ?? Date.now();
+  const maxResults = options?.maxResults ?? 5;
+
+  const staleCutoffMs = nowMs - staleDays * 86_400_000;
+  const activeCutoffMs = nowMs - activeDays * 86_400_000;
+
+  const byPath = new Map<string, VaultNoteSnapshot>();
+  for (const n of notes) byPath.set(n.path, n);
+
+  const graph = buildLinkGraph(notes);
+  const results: StaleNoteInfo[] = [];
+
+  for (const note of notes) {
+    if (note.mtimeMs > staleCutoffMs) continue;
+    const inbound = graph.inbound.get(note.path);
+    if (!inbound || inbound.size === 0) continue;
+
+    const activeLinkers = [...inbound]
+      .filter((srcPath) => {
+        const src = byPath.get(srcPath);
+        return src !== undefined && src.mtimeMs >= activeCutoffMs;
+      })
+      .sort();
+
+    if (activeLinkers.length === 0) continue;
+
+    const daysUntouched = Math.floor((nowMs - note.mtimeMs) / 86_400_000);
+    results.push({
+      path: note.path,
+      daysUntouched,
+      linkingActiveNotes: activeLinkers,
+    });
+  }
+
+  return results
+    .sort(
+      (a, b) =>
+        b.linkingActiveNotes.length - a.linkingActiveNotes.length ||
+        b.daysUntouched - a.daysUntouched ||
+        a.path.localeCompare(b.path)
+    )
+    .slice(0, maxResults);
+}
+
+/**
+ * Generates reviewable `review-stale` proposals surfacing long-untouched notes
+ * referenced by active notes.
+ */
+export function buildStaleNoteProposals(
+  notes: VaultNoteSnapshot[],
+  options?: {
+    staleDays?: number;
+    activeDays?: number;
+    nowMs?: number;
+    maxProposals?: number;
+  }
+): Array<Omit<Proposal, "status" | "createdAt">> {
+  const staleNotes = findStaleLinkedNotes(notes, {
+    staleDays: options?.staleDays,
+    activeDays: options?.activeDays,
+    nowMs: options?.nowMs,
+    maxResults: options?.maxProposals ?? 5,
+  });
+
+  return staleNotes.map((item) => {
+    const title = noteBasename(item.path);
+    const activeLinks = item.linkingActiveNotes
+      .slice(0, 3)
+      .map((p) => `[[${noteBasename(p)}]]`)
+      .join(", ");
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48);
+
+    return {
+      id: `stale-${slug}`,
+      type: "review-stale",
+      title: `Refresh stale note "${title}" (${item.daysUntouched}d untouched)`,
+      rationale: `"${title}" has not been updated in ${item.daysUntouched} days, yet it is still referenced by active note${item.linkingActiveNotes.length === 1 ? "" : "s"} ${activeLinks}.`,
+      confidence: Math.min(0.9, 0.76 + item.linkingActiveNotes.length * 0.04),
+      targetPath: item.path,
+      operation: {
+        kind: "append",
+        content: `> [!todo] Stale note review\n> Untouched for ${item.daysUntouched} days while linked from ${activeLinks}. Verify details are still accurate or update outdated sections.`,
       },
     };
   });
