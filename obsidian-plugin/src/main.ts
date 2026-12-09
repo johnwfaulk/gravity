@@ -4,6 +4,7 @@ import { EventJournal } from "./memory/eventJournal";
 import { computeMoveImpact, type MoveImpactReport } from "./memory/moveImpact";
 import { evaluateNoteExclusion, type ExclusionDecision } from "./memory/privacyFilter";
 import { ProposalStore, type VaultFileAdapter } from "./memory/proposalStore";
+import { buildOrphanProposals, type VaultNoteSnapshot } from "./memory/vaultAnalyzer";
 import { VaultMemoryManager } from "./memory/vaultBootstrap";
 import { SynthesisScheduler } from "./scheduler/synthesisScheduler";
 import { GravitySettingTab } from "./settings";
@@ -54,6 +55,7 @@ export default class GravityPlugin extends Plugin {
           .getMarkdownFiles()
           .filter((f) => !this.isNoteExcluded(f).excluded)
           .map((f) => f.path),
+      listVaultNoteSnapshots: () => this.readIncludedVaultSnapshots(),
       countExcludedMarkdownPaths: () =>
         this.app.vault
           .getMarkdownFiles()
@@ -130,6 +132,12 @@ export default class GravityPlugin extends Plugin {
         const selection = editor.getSelection();
         this.openTeachGravityModal(selection, ctx.file?.path);
       },
+    });
+
+    this.addCommand({
+      id: "gravity-find-orphans",
+      name: "Find Orphan Notes & Propose Links",
+      callback: () => void this.runLocalAuditCommand("orphans"),
     });
 
     this.addSettingTab(new GravitySettingTab(this.app, this));
@@ -227,6 +235,46 @@ export default class GravityPlugin extends Plugin {
     }
     workspace.revealLeaf(leaf);
     return leaf.view instanceof GravityView ? leaf.view : null;
+  }
+
+  async readIncludedVaultSnapshots(limit = 300): Promise<VaultNoteSnapshot[]> {
+    const files = this.app.vault
+      .getMarkdownFiles()
+      .filter((f) => !this.isNoteExcluded(f).excluded)
+      .slice(0, limit);
+    return Promise.all(
+      files.map(async (f) => ({
+        path: f.path,
+        content: await this.app.vault.cachedRead(f),
+        mtimeMs: f.stat.mtime,
+        tags: this.getCachedTagsForFile(f),
+      }))
+    );
+  }
+
+  async runLocalAuditCommand(kind: "orphans"): Promise<void> {
+    const snapshots = await this.readIncludedVaultSnapshots();
+    const generated = kind === "orphans" ? buildOrphanProposals(snapshots) : [];
+    if (generated.length === 0) {
+      new Notice("Gravity: no unlinked orphan notes needing proposals right now.");
+      return;
+    }
+    if (this.settings.dryRun) {
+      new DryRunResultModal(this.app, {
+        summary: `Local ${kind} scan previewed ${generated.length} proposal(s).`,
+        digestMarkdown: "",
+        memoryUpdates: [],
+        proposals: generated,
+        dryRun: true,
+      }).open();
+      return;
+    }
+    const added = this.proposals.addProposals(generated);
+    new Notice(
+      `Gravity: queued ${added.length} orphan-note proposal${added.length === 1 ? "" : "s"} for review.`
+    );
+    const view = await this.activateView();
+    view?.switchTab("proposals");
   }
 
   openPayloadPreviewModal(focus?: string): void {

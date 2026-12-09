@@ -39,7 +39,10 @@ export type ProposalType =
   | "create-folder-and-move"
   | "create-moc"
   | "create-template"
-  | "update-playbook";
+  | "update-playbook"
+  | "connect-orphan"
+  | "merge-or-link-duplicate"
+  | "review-stale";
 
 export type ProposalOperationKind =
   | "append"

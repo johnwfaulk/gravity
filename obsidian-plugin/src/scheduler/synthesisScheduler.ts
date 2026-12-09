@@ -6,6 +6,7 @@ import {
   formatStatsGuidanceForPrompt,
 } from "../memory/feedbackStats";
 import type { ProposalStore } from "../memory/proposalStore";
+import { buildOrphanProposals, type VaultNoteSnapshot } from "../memory/vaultAnalyzer";
 import type { VaultMemoryManager } from "../memory/vaultBootstrap";
 import type {
   GravitySettings,
@@ -57,6 +58,9 @@ export const SYNTHESIS_JSON_SCHEMA = JSON.stringify({
               "create-moc",
               "create-template",
               "update-playbook",
+              "connect-orphan",
+              "merge-or-link-duplicate",
+              "review-stale",
             ],
           },
           title: { type: "string" },
@@ -89,6 +93,7 @@ export interface SchedulerDeps {
   proposals: ProposalStore;
   getSettings: () => GravitySettings;
   listVaultMarkdownPaths: () => string[];
+  listVaultNoteSnapshots?: () => Promise<VaultNoteSnapshot[]>;
   countExcludedMarkdownPaths?: () => number;
   onStatusChange?: (status: string | null) => void;
 }
@@ -263,7 +268,14 @@ export class SynthesisScheduler {
             estimated: true,
           };
 
-      const filtered = applyStatsToProposals(result.proposals ?? [], typeStats);
+      const localProposals: SynthesisResult["proposals"] = [];
+      if (this.deps.listVaultNoteSnapshots) {
+        const snapshots = await this.deps.listVaultNoteSnapshots();
+        localProposals.push(...buildOrphanProposals(snapshots, { maxProposals: 3 }));
+      }
+
+      const combinedProposals = [...(result.proposals ?? []), ...localProposals];
+      const filtered = applyStatsToProposals(combinedProposals, typeStats);
       const adjustedResult: SynthesisResult = {
         ...result,
         proposals: filtered.kept,
