@@ -153,4 +153,47 @@ describe("SynthesisScheduler", () => {
     expect(result?.suppressedProposals?.[0].type).toBe("update-frontmatter");
     expect(proposals.listPending().map((p) => p.id)).toEqual(["kept-1"]);
   });
+
+  it("buildSynthesisPayload previews the exact prompt and metadata without advancing cursor or invoking bridge", async () => {
+    const vaultRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gravity-payload-"));
+    const settings = { ...DEFAULT_SETTINGS };
+    const memory = new VaultMemoryManager(vaultRoot, "gravity-agent", () => settings);
+    const journal = new EventJournal(memory.getStateDir(), () => settings.ignoredFolders, 0);
+    const proposals = new ProposalStore(memory.getStateDir(), async () => {});
+
+    journal.record("create", "Alpha.md");
+    const runStructuredJob = vi.fn().mockResolvedValue({
+      summary: "Settled",
+      vaultShapeInsight: "Flat",
+      digestMarkdown: "",
+      memoryUpdates: [],
+      proposals: [],
+    });
+
+    const scheduler = new SynthesisScheduler({
+      vaultRoot,
+      bridge: { runStructuredJob } as unknown as AgyBridge,
+      journal,
+      memory,
+      proposals,
+      getSettings: () => settings,
+      listVaultMarkdownPaths: () => ["Alpha.md", "Beta.md"],
+      countExcludedMarkdownPaths: () => 2,
+    });
+
+    const preview = scheduler.buildSynthesisPayload();
+    expect(preview.notesIncluded).toEqual(["Alpha.md", "Beta.md"]);
+    expect(preview.excludedNoteCount).toBe(2);
+    expect(preview.eventsIncluded).toHaveLength(1);
+    expect(preview.estimatedChars).toBe(preview.promptText.length);
+    expect(preview.estimatedTokens).toBeGreaterThan(0);
+    expect(runStructuredJob).not.toHaveBeenCalled();
+
+    // Cursor was not advanced by preview
+    expect(journal.readUnprocessedEvents().events).toHaveLength(1);
+
+    // Exact prompt matches what runSynthesis actually sends
+    await scheduler.runSynthesis(true);
+    expect(runStructuredJob.mock.calls[0][0]).toBe(preview.promptText);
+  });
 });

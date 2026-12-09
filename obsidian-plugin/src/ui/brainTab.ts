@@ -32,6 +32,11 @@ export class BrainTab {
       void this.plugin.runSynthesisWithNotice(undefined, { dryRun: true })
     );
 
+    const previewBtn = actionsRow.createEl("button", {
+      text: "Preview payload",
+    });
+    previewBtn.addEventListener("click", () => this.plugin.openPayloadPreviewModal());
+
     const linksTplBtn = actionsRow.createEl("button", {
       text: "Links & Templates",
     });

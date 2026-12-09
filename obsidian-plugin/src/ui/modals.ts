@@ -1,5 +1,71 @@
 import { App, Modal, Notice } from "obsidian";
-import type { SynthesisResult } from "../types";
+import type { SynthesisPayloadPreview, SynthesisResult } from "../types";
+
+export class PayloadPreviewModal extends Modal {
+  private payload: SynthesisPayloadPreview;
+
+  constructor(app: App, payload: SynthesisPayloadPreview) {
+    super(app);
+    this.payload = payload;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass("gravity-modal");
+
+    contentEl.createEl("h2", { text: "Next Synthesis Payload Preview" });
+    contentEl.createEl("p", {
+      cls: "gravity-muted",
+      text: "Read-only preview of the exact notes, metadata, and prompt that will be sent to the model on the next synthesis run.",
+    });
+
+    const stats = contentEl.createDiv({ cls: "gravity-stats-grid" });
+    const addStat = (label: string, value: string) => {
+      const card = stats.createDiv({ cls: "gravity-stat-card" });
+      card.createEl("div", { cls: "gravity-stat-value", text: value });
+      card.createEl("div", { cls: "gravity-stat-label", text: label });
+    };
+    addStat("Notes listed", String(this.payload.notesIncluded.length));
+    addStat("Excluded notes", String(this.payload.excludedNoteCount));
+    addStat("Est. tokens", `~${this.payload.estimatedTokens}`);
+
+    contentEl.createEl("h4", {
+      text: `Included notes (${this.payload.notesIncluded.length}) & events (${this.payload.eventsIncluded.length})`,
+    });
+    const noteSummary =
+      this.payload.notesIncluded.length > 0
+        ? this.payload.notesIncluded.join(", ")
+        : "(none)";
+    contentEl.createEl("p", { cls: "gravity-muted", text: noteSummary });
+
+    const headerRow = contentEl.createDiv({ cls: "gravity-section-header" });
+    headerRow.createEl("h4", {
+      text: `Exact prompt (${this.payload.estimatedChars} chars)`,
+    });
+    const copyBtn = headerRow.createEl("button", {
+      cls: "gravity-btn-subtle",
+      text: "Copy prompt",
+    });
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(this.payload.promptText);
+        new Notice("Synthesis prompt copied to clipboard.");
+      } catch {
+        new Notice("Could not access clipboard.");
+      }
+    });
+
+    contentEl.createEl("pre", {
+      cls: "gravity-code-preview gravity-payload-pre",
+      text: this.payload.promptText,
+    });
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
 
 export class TeachGravityModal extends Modal {
   private initialText: string;

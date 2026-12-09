@@ -151,6 +151,22 @@ export interface SynthesisResult {
   dryRun?: boolean;
 }
 
+export interface SynthesisPayloadPreview {
+  notesIncluded: string[];
+  excludedNoteCount: number;
+  eventsIncluded: VaultEventRecord[];
+  pendingProposalsIncluded: Array<{
+    type: ProposalType;
+    targetPath: string;
+    title: string;
+  }>;
+  feedbackIncludedCount: number;
+  promptText: string;
+  estimatedChars: number;
+  estimatedTokens: number;
+  nextCursorLine: number;
+}
+
 export interface VaultEventRecord {
   ts: string;
   kind: "create" | "modify" | "rename" | "delete";

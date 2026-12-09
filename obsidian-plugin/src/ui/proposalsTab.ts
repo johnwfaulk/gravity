@@ -61,6 +61,12 @@ export class ProposalsTab {
       this.render();
     });
 
+    const previewBtn = controls.createEl("button", {
+      cls: "gravity-btn-subtle",
+      text: "Preview payload",
+    });
+    previewBtn.addEventListener("click", () => this.plugin.openPayloadPreviewModal());
+
     const synthBtn = controls.createEl("button", {
       cls: "mod-cta",
       text: "Synthesize",

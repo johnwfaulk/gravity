@@ -452,3 +452,10 @@
   flex-direction: column;
   gap: 3px;
 }
+
+.gravity-payload-pre {
+  max-height: 360px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

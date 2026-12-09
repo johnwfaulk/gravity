@@ -8,7 +8,7 @@ import { SynthesisScheduler } from "./scheduler/synthesisScheduler";
 import { GravitySettingTab } from "./settings";
 import { DEFAULT_SETTINGS, type GravitySettings, type Proposal } from "./types";
 import { GRAVITY_VIEW_TYPE, GravityView } from "./ui/gravityView";
-import { DryRunResultModal, TeachGravityModal } from "./ui/modals";
+import { DryRunResultModal, PayloadPreviewModal, TeachGravityModal } from "./ui/modals";
 
 export default class GravityPlugin extends Plugin {
   settings: GravitySettings = DEFAULT_SETTINGS;
@@ -82,6 +82,12 @@ export default class GravityPlugin extends Plugin {
       id: "gravity-dry-run-synthesis",
       name: "Dry-Run Synthesis (Preview Without Queueing)",
       callback: () => void this.runSynthesisWithNotice(undefined, { dryRun: true }),
+    });
+
+    this.addCommand({
+      id: "gravity-preview-payload",
+      name: "Preview Next Synthesis Payload",
+      callback: () => this.openPayloadPreviewModal(),
     });
 
     this.addCommand({
@@ -176,6 +182,11 @@ export default class GravityPlugin extends Plugin {
     }
     workspace.revealLeaf(leaf);
     return leaf.view instanceof GravityView ? leaf.view : null;
+  }
+
+  openPayloadPreviewModal(focus?: string): void {
+    const payload = this.scheduler.buildSynthesisPayload(focus);
+    new PayloadPreviewModal(this.app, payload).open();
   }
 
   openTeachGravityModal(initialText = "", sourceNote?: string): void {
