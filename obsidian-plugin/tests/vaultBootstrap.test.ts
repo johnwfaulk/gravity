@@ -208,4 +208,24 @@ describe("VaultMemoryManager & governed brain updates", () => {
     expect(brain).toContain("origin:user_explicit | pinned | expires:never");
     expect(brain).toContain("Never: add hashtag spam to daily notes");
   });
+
+  it("strictly enforces the 2.5 KB (2500 byte) core memory injection budget even with multi-byte UTF-8", () => {
+    const updates = Array.from({ length: 50 }, (_, i) => ({
+      action: "accept" as const,
+      section: (i % 2 === 0 ? "user_model" : "active_focus") as "user_model" | "active_focus",
+      text: `Preference #${i}: ☕ café résumé 日本語 — keep notes cleanly linked and concise`,
+      origin: "user_explicit" as const,
+      pinned: i < 5,
+    }));
+
+    const { markdown } = applyMemoryUpdatesToMarkdown(
+      "",
+      updates,
+      new Date("2026-12-09T00:00:00Z")
+    );
+    const byteSize = Buffer.byteLength(markdown, "utf8");
+    expect(byteSize).toBeLessThanOrEqual(BRAIN_CHAR_BUDGET);
+    // Pinned bullets should be preserved over unpinned ones during compaction
+    expect(markdown).toContain("Preference #0");
+  });
 });

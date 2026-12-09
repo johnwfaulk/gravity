@@ -48,13 +48,13 @@ export class BrainTab {
     const { events } = this.plugin.journal.readUnprocessedEvents();
     const feedback = this.plugin.memory.readRecentFeedback(10);
     const brainText = this.plugin.memory.readBrain();
-    const brainChars = brainText.length;
+    const brainBytes = this.plugin.memory.getBrainByteSize();
 
     // Telemetry & Budget summary cards
     const statsGrid = this.container.createDiv({ cls: "gravity-stats-grid" });
     this.addStat(statsGrid, "Unprocessed events", String(events.length));
     this.addStat(statsGrid, "Feedback signals", String(feedback.length));
-    this.addStat(statsGrid, "Brain budget", `${brainChars} / ${BRAIN_CHAR_BUDGET}`);
+    this.addStat(statsGrid, "Memory budget", `${brainBytes} / ${BRAIN_CHAR_BUDGET} B`);
 
     // Live Vault Shape insight callout
     const shape = this.plugin.memory.readVaultShapeInsight();

@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+MAX_BRAIN_BYTES = 2500
 MAX_BRAIN_CHARS = 2500
 MAX_SECTION_CHARS = 1800
 MAX_FEEDBACK_CHARS = 1200
@@ -25,8 +26,49 @@ MAX_PLAYBOOKS_INDEX_CHARS = 900
 MAX_TOTAL_CHARS = 5500
 
 
+def _utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def _truncate_utf8(text: str, max_bytes: int, keep_tail: bool = False) -> str:
+    """Truncate text so its UTF-8 byte length is strictly <= max_bytes, snapping to lines."""
+    if max_bytes <= 0 or not text:
+        return ""
+    if _utf8_len(text) <= max_bytes:
+        return text
+
+    lines = text.splitlines()
+    if keep_tail:
+        kept: list[str] = []
+        used = 0
+        for line in reversed(lines):
+            line_bytes = _utf8_len(line) + (1 if kept else 0)
+            if used + line_bytes > max_bytes:
+                break
+            kept.append(line)
+            used += line_bytes
+        if kept:
+            return "\n".join(reversed(kept))
+        # Single line larger than max_bytes: hard-slice bytes from tail safely
+        raw = text.encode("utf-8")[-max_bytes:]
+        return raw.decode("utf-8", errors="ignore").lstrip("\n")
+
+    kept = []
+    used = 0
+    for line in lines:
+        line_bytes = _utf8_len(line) + (1 if kept else 0)
+        if used + line_bytes > max_bytes:
+            break
+        kept.append(line)
+        used += line_bytes
+    if kept:
+        return "\n".join(kept)
+    raw = text.encode("utf-8")[:max_bytes]
+    return raw.decode("utf-8", errors="ignore").rstrip("\n")
+
+
 def read_capped(path: Path, limit: int, keep_tail: bool = False) -> str:
-    """Read a text file capped to `limit` chars, snapping to line boundaries."""
+    """Read a text file strictly capped to <= `limit` UTF-8 bytes, snapping to line boundaries."""
     try:
         raw_text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -34,24 +76,19 @@ def read_capped(path: Path, limit: int, keep_tail: bool = False) -> str:
 
     cleaned = re.sub(r"<!--.*?-->", "", raw_text, flags=re.DOTALL)
     text = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
-    if not text or len(text) <= limit:
+    if not text or _utf8_len(text) <= limit:
         return text
 
     if keep_tail:
-        tail = text[-limit:]
-        if text[-limit - 1] != "\n":
-            nl = tail.find("\n")
-            if nl != -1 and nl < len(tail) - 1:
-                tail = tail[nl + 1 :]
-        tail = tail.lstrip("\n")
-        return f"... (older entries truncated; read {path} for full content)\n{tail}"
+        notice = "... (older entries truncated; read full brain file for history)\n"
+        body_budget = max(0, limit - _utf8_len(notice))
+        tail = _truncate_utf8(text, body_budget, keep_tail=True)
+        return f"{notice}{tail}" if body_budget > 0 else _truncate_utf8(text, limit, keep_tail=True)
 
-    head = text[:limit]
-    if text[limit] != "\n":
-        nl = head.rfind("\n")
-        if nl > 0:
-            head = head[:nl]
-    return f"{head.rstrip()}\n... (truncated; read {path} for full content)"
+    notice = "\n... (truncated; read full file for details)"
+    body_budget = max(0, limit - _utf8_len(notice))
+    head = _truncate_utf8(text, body_budget, keep_tail=False)
+    return f"{head.rstrip()}{notice}" if body_budget > 0 else _truncate_utf8(text, limit, keep_tail=False)
 
 
 def normalize_root_path(raw: str) -> Path | None:
@@ -123,6 +160,37 @@ def summarize_playbooks(playbooks_dir: Path, limit: int) -> str:
     return joined
 
 
+def build_core_memory_block(vault_root: Path) -> str:
+    """Build the core injected memory block strictly capped at <= 2,500 bytes (2.5 KB)."""
+    gravity_dir = vault_root / "_gravity"
+    memory_dir = gravity_dir / "memory"
+    user_model = memory_dir / "user_model.md"
+    vault_ontology = memory_dir / "vault_ontology.md"
+    brain_file = gravity_dir / "brain.md"
+
+    parts: list[str] = []
+    if user_model.is_file() or vault_ontology.is_file():
+        per_file_budget = MAX_BRAIN_BYTES // 2 - 80 if (user_model.is_file() and vault_ontology.is_file()) else MAX_BRAIN_BYTES - 80
+        if user_model.is_file():
+            content = read_capped(user_model, min(MAX_SECTION_CHARS, per_file_budget), keep_tail=False)
+            if content:
+                parts.append(f"### Vault User Model\n{content}")
+        if vault_ontology.is_file():
+            content = read_capped(vault_ontology, min(MAX_SECTION_CHARS, per_file_budget), keep_tail=False)
+            if content:
+                parts.append(f"### Vault Emerging Taxonomy\n{content}")
+    elif brain_file.is_file():
+        heading = "### Gravity Brain\n"
+        content = read_capped(brain_file, MAX_BRAIN_BYTES - _utf8_len(heading), keep_tail=True)
+        if content:
+            parts.append(f"{heading}{content}")
+
+    block = "\n\n".join(parts)
+    if _utf8_len(block) > MAX_BRAIN_BYTES:
+        block = _truncate_utf8(block, MAX_BRAIN_BYTES, keep_tail=True)
+    return block
+
+
 def build_vault_context(vault_root: Path) -> str:
     gravity_dir = vault_root / "_gravity"
     sections: list[str] = []
@@ -140,30 +208,13 @@ def build_vault_context(vault_root: Path) -> str:
         sections.append(block)
         total_chars += len(block)
 
-    # Graduated layout (_gravity/memory/*) OR lightweight zero-folder layout (_gravity/brain.md)
-    memory_dir = gravity_dir / "memory"
-    user_model = memory_dir / "user_model.md"
-    vault_ontology = memory_dir / "vault_ontology.md"
-    feedback_log = memory_dir / "feedback_log.md"
-    brain_file = gravity_dir / "brain.md"
+    # Core memory block (strictly <= 2.5 KB)
+    core_memory = build_core_memory_block(vault_root)
+    if core_memory:
+        sections.append(core_memory)
+        total_chars += len(core_memory)
 
-    if user_model.is_file() or vault_ontology.is_file():
-        if user_model.is_file():
-            append_section(
-                f"Vault User Model (`{user_model}`)",
-                read_capped(user_model, MAX_SECTION_CHARS, keep_tail=False),
-            )
-        if vault_ontology.is_file():
-            append_section(
-                f"Vault Emerging Taxonomy (`{vault_ontology}`)",
-                read_capped(vault_ontology, MAX_SECTION_CHARS, keep_tail=False),
-            )
-    elif brain_file.is_file():
-        append_section(
-            f"Gravity Brain (`{brain_file}`)",
-            read_capped(brain_file, MAX_BRAIN_CHARS, keep_tail=True),
-        )
-
+    feedback_log = gravity_dir / "memory" / "feedback_log.md"
     if feedback_log.is_file():
         append_section(
             f"Recent User Feedback (`{feedback_log}`)",

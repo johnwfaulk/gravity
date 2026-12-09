@@ -5,7 +5,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-HOOK_SCRIPT = Path(__file__).resolve().parent.parent / "hooks" / "session_start.py"
+HOOK_DIR = Path(__file__).resolve().parent.parent / "hooks"
+HOOK_SCRIPT = HOOK_DIR / "session_start.py"
+sys.path.insert(0, str(HOOK_DIR))
+import session_start  # noqa: E402
 
 
 class TestGravitySessionStartHook(unittest.TestCase):
@@ -81,6 +84,41 @@ class TestGravitySessionStartHook(unittest.TestCase):
             self.assertIn("Concise bullets", msg)
             self.assertIn("Projects/ holds active work", msg)
             self.assertIn("Too many tags", msg)
+
+    def test_core_memory_injection_never_exceeds_2500_byte_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            gravity_dir = Path(tmp) / "_gravity"
+            gravity_dir.mkdir()
+            # Oversized brain.md including multi-byte UTF-8 characters
+            lines = [
+                f"- [2026-12-09 | origin:user_explicit | expires:2027-03-09] Rule #{i}: ☕ café résumé — " + ("z" * 80)
+                for i in range(60)
+            ]
+            (gravity_dir / "brain.md").write_text("\n".join(lines), encoding="utf-8")
+
+            core_block = session_start.build_core_memory_block(Path(tmp))
+            self.assertLessEqual(
+                len(core_block.encode("utf-8")),
+                2500,
+                f"Core memory injection exceeded 2.5 KB budget: {len(core_block.encode('utf-8'))} bytes",
+            )
+            self.assertIn("Rule #59", core_block)
+
+    def test_graduated_core_memory_never_exceeds_2500_byte_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mem_dir = Path(tmp) / "_gravity" / "memory"
+            mem_dir.mkdir(parents=True)
+            (mem_dir / "user_model.md").write_text(
+                "\n".join(f"- User preference {i}: " + ("a" * 90) for i in range(40)),
+                encoding="utf-8",
+            )
+            (mem_dir / "vault_ontology.md").write_text(
+                "\n".join(f"- Cluster {i}: " + ("b" * 90) for i in range(40)),
+                encoding="utf-8",
+            )
+
+            core_block = session_start.build_core_memory_block(Path(tmp))
+            self.assertLessEqual(len(core_block.encode("utf-8")), 2500)
 
 
 if __name__ == "__main__":
