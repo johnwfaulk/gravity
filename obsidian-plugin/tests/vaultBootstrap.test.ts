@@ -180,4 +180,32 @@ describe("VaultMemoryManager & governed brain updates", () => {
     expect(audit.map((a) => a.action)).toEqual(["edit", "pin", "delete"]);
     expect(audit.every((a) => a.origin === "user_explicit")).toBe(true);
   });
+
+  it("teachRule stores always/never rules as origin:user_explicit with optional pinning", async () => {
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), "gravity-teach-"));
+    const mgr = new VaultMemoryManager(vault, "gravity-agent", () => DEFAULT_SETTINGS);
+
+    const b1 = await mgr.teachRule("use YYYY-MM-DD in meeting titles", "always", {
+      sourceNote: "Meetings/2026-12-09.md",
+      pinned: true,
+      now: new Date("2026-12-09T00:00:00Z"),
+    });
+    const b2 = await mgr.teachRule("add hashtag spam to daily notes", "never", {
+      now: new Date("2026-12-09T00:00:00Z"),
+    });
+
+    expect(b1.origin).toBe("user_explicit");
+    expect(b1.text).toBe("Always: use YYYY-MM-DD in meeting titles");
+    expect(b1.pinned).toBe(true);
+    expect(b1.expires).toBe("never");
+    expect(b1.sourceNote).toBe("Meetings/2026-12-09");
+
+    expect(b2.origin).toBe("user_explicit");
+    expect(b2.text).toBe("Never: add hashtag spam to daily notes");
+    expect(b2.pinned).toBe(false);
+
+    const brain = mgr.readBrain();
+    expect(brain).toContain("origin:user_explicit | pinned | expires:never");
+    expect(brain).toContain("Never: add hashtag spam to daily notes");
+  });
 });

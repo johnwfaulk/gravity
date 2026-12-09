@@ -1,5 +1,100 @@
-import { App, Modal } from "obsidian";
+import { App, Modal, Notice } from "obsidian";
 import type { SynthesisResult } from "../types";
+
+export class TeachGravityModal extends Modal {
+  private initialText: string;
+  private sourceNote?: string;
+  private onSave: (
+    text: string,
+    polarity: "always" | "never",
+    pinned: boolean
+  ) => Promise<void>;
+
+  constructor(
+    app: App,
+    options: {
+      initialText?: string;
+      sourceNote?: string;
+      onSave: (
+        text: string,
+        polarity: "always" | "never",
+        pinned: boolean
+      ) => Promise<void>;
+    }
+  ) {
+    super(app);
+    this.initialText = options.initialText ?? "";
+    this.sourceNote = options.sourceNote;
+    this.onSave = options.onSave;
+  }
+
+  onOpen(): void {
+    const { contentEl } = this;
+    contentEl.empty();
+    contentEl.addClass("gravity-modal");
+
+    contentEl.createEl("h2", { text: "Teach Gravity" });
+    contentEl.createEl("p", {
+      cls: "gravity-muted",
+      text: "Store an explicit preference (origin:user_explicit) that Gravity will follow in this vault.",
+    });
+
+    if (this.sourceNote) {
+      contentEl.createEl("div", {
+        cls: "gravity-memory-source",
+        text: `Source note: ${this.sourceNote}`,
+      });
+    }
+
+    const input = contentEl.createEl("textarea", {
+      cls: "gravity-proposal-editor",
+      attr: {
+        rows: "3",
+        placeholder: "Describe a pattern, style, or convention from your note...",
+      },
+    });
+    input.value = this.initialText.trim();
+
+    const pinLabel = contentEl.createEl("label", { cls: "gravity-impact-checkbox" });
+    const pinCheckbox = pinLabel.createEl("input", { attr: { type: "checkbox" } });
+    pinLabel.appendText(" Pin this rule (exempt from 90-day TTL expiry)");
+
+    const actions = contentEl.createDiv({ cls: "gravity-proposal-actions" });
+    const alwaysBtn = actions.createEl("button", {
+      cls: "mod-cta",
+      text: "Always do this",
+    });
+    const neverBtn = actions.createEl("button", {
+      cls: "gravity-btn-danger",
+      text: "Never do this",
+    });
+
+    const submit = async (polarity: "always" | "never") => {
+      const value = input.value.trim();
+      if (!value) {
+        new Notice("Please enter or select text to teach Gravity.");
+        return;
+      }
+      alwaysBtn.disabled = true;
+      neverBtn.disabled = true;
+      try {
+        await this.onSave(value, polarity, pinCheckbox.checked);
+        this.close();
+      } catch (err) {
+        new Notice(`Could not save rule: ${err instanceof Error ? err.message : String(err)}`);
+        alwaysBtn.disabled = false;
+        neverBtn.disabled = false;
+      }
+    };
+
+    alwaysBtn.addEventListener("click", () => void submit("always"));
+    neverBtn.addEventListener("click", () => void submit("never"));
+  }
+
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
 
 export class DryRunResultModal extends Modal {
   private result: SynthesisResult;

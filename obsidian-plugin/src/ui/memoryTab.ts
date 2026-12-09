@@ -19,6 +19,14 @@ export class MemoryTab {
 
     const header = this.container.createDiv({ cls: "gravity-section-header" });
     header.createEl("h4", { text: "What Gravity knows" });
+    const teachBtn = header.createEl("button", {
+      cls: "mod-cta",
+      text: "Teach Gravity",
+    });
+    teachBtn.addEventListener("click", () => {
+      const active = this.plugin.app.workspace.getActiveFile();
+      this.plugin.openTeachGravityModal("", active?.path);
+    });
 
     const byteSize = this.plugin.memory.getBrainByteSize();
     const pct = Math.min(100, Math.round((byteSize / BRAIN_CHAR_BUDGET) * 100));

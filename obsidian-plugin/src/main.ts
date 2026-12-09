@@ -8,7 +8,7 @@ import { SynthesisScheduler } from "./scheduler/synthesisScheduler";
 import { GravitySettingTab } from "./settings";
 import { DEFAULT_SETTINGS, type GravitySettings, type Proposal } from "./types";
 import { GRAVITY_VIEW_TYPE, GravityView } from "./ui/gravityView";
-import { DryRunResultModal } from "./ui/modals";
+import { DryRunResultModal, TeachGravityModal } from "./ui/modals";
 
 export default class GravityPlugin extends Plugin {
   settings: GravitySettings = DEFAULT_SETTINGS;
@@ -107,6 +107,15 @@ export default class GravityPlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "gravity-teach",
+      name: "Teach Gravity",
+      editorCallback: (editor, ctx) => {
+        const selection = editor.getSelection();
+        this.openTeachGravityModal(selection, ctx.file?.path);
+      },
+    });
+
     this.addSettingTab(new GravitySettingTab(this.app, this));
 
     // Observe vault changes quietly (zero folders created on startup)
@@ -166,6 +175,24 @@ export default class GravityPlugin extends Plugin {
     }
     workspace.revealLeaf(leaf);
     return leaf.view instanceof GravityView ? leaf.view : null;
+  }
+
+  openTeachGravityModal(initialText = "", sourceNote?: string): void {
+    new TeachGravityModal(this.app, {
+      initialText,
+      sourceNote,
+      onSave: async (text, polarity, pinned) => {
+        await this.memory.teachRule(text, polarity, { sourceNote, pinned });
+        new Notice(
+          `Taught Gravity (${polarity === "always" ? "always do this" : "never do this"}) as origin:user_explicit.`
+        );
+        for (const leaf of this.app.workspace.getLeavesOfType(GRAVITY_VIEW_TYPE)) {
+          if (leaf.view instanceof GravityView) {
+            leaf.view.refreshAll();
+          }
+        }
+      },
+    }).open();
   }
 
   async runSynthesisWithNotice(

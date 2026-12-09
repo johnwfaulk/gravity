@@ -587,6 +587,67 @@ export class VaultMemoryManager {
     return { ...updated, raw: list[index] };
   }
 
+  /**
+   * Explicitly teaches Gravity an "Always do this" or "Never do this" preference
+   * from user-selected text, stored with `origin:user_explicit`.
+   */
+  async teachRule(
+    rawText: string,
+    polarity: "always" | "never",
+    options?: { sourceNote?: string; pinned?: boolean; now?: Date }
+  ): Promise<MemoryBullet> {
+    const cleaned = rawText.replace(/\s+/g, " ").trim();
+    if (!cleaned) {
+      throw new Error("Rule text cannot be empty.");
+    }
+    const now = options?.now ?? new Date();
+    const prefix = polarity === "always" ? "Always" : "Never";
+    const alreadyPrefixed = new RegExp(`^${prefix}\\b`, "i").test(cleaned);
+    const ruleText = alreadyPrefixed ? cleaned : `${prefix}: ${cleaned}`;
+
+    const update: MemoryUpdate = {
+      action: "accept",
+      section: "user_model",
+      text: ruleText,
+      origin: "user_explicit",
+      ...(options?.sourceNote ? { sourceNote: options.sourceNote } : {}),
+      ...(options?.pinned ? { pinned: true } : {}),
+    };
+
+    const agentDir = this.getAgentDir();
+    fs.mkdirSync(agentDir, { recursive: true });
+    const existing = this.readBrain();
+    const { markdown, archived } = applyMemoryUpdatesToMarkdown(existing, [update], now);
+    fs.writeFileSync(this.getBrainPath(), markdown, "utf8");
+    this.appendArchiveLines(archived);
+
+    this.recordMemoryAudit({
+      ts: now.toISOString(),
+      action: "teach",
+      section: "user_model",
+      origin: "user_explicit",
+      newText: ruleText,
+      ...(options?.sourceNote ? { sourceNote: options.sourceNote } : {}),
+    });
+
+    await this.maybeGitCommit(`gravity: teach ${polarity} rule (user_explicit)`);
+    const bullets = this.listMemoryBullets().filter((b) => b.section === "user_model");
+    return (
+      bullets[bullets.length - 1] ?? {
+        section: "user_model",
+        index: 0,
+        raw: formatMemoryBullet(update, now),
+        text: ruleText,
+        createdDate: todayIsoDate(now),
+        origin: "user_explicit",
+        expires: options?.pinned ? "never" : addDaysIso(90, now),
+        pinned: Boolean(options?.pinned),
+        contested: false,
+        ...(options?.sourceNote ? { sourceNote: options.sourceNote } : {}),
+      }
+    );
+  }
+
   /** Lazily writes `_gravity/brain.md` only when actual learning occurs. */
   async applyMemoryUpdates(updates: MemoryUpdate[]): Promise<void> {
     if (updates.length === 0) return;
