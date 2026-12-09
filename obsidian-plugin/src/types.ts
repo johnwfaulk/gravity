@@ -138,6 +138,11 @@ export interface SynthesisResult {
   digestMarkdown: string;
   memoryUpdates: MemoryUpdate[];
   proposals: Array<Omit<Proposal, "status" | "createdAt">>;
+  suppressedProposals?: Array<{
+    title: string;
+    type: ProposalType;
+    reason: string;
+  }>;
   dryRun?: boolean;
 }
 

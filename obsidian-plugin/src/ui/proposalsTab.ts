@@ -1,5 +1,6 @@
 import { Notice } from "obsidian";
 import type GravityPlugin from "../main";
+import { computeProposalTypeStats } from "../memory/feedbackStats";
 import type { Proposal } from "../types";
 
 export class ProposalsTab {
@@ -53,6 +54,21 @@ export class ProposalsTab {
       text: "Synthesize",
     });
     synthBtn.addEventListener("click", () => void this.plugin.runSynthesisWithNotice());
+
+    // Explain any suppressed or down-ranked proposal types based on rolling approval stats
+    const typeStats = computeProposalTypeStats(this.plugin.memory.readRecentFeedback(200));
+    const adjusted = typeStats.filter(
+      (s) => s.status === "suppressed" || s.status === "downranked"
+    );
+    if (adjusted.length > 0) {
+      const banner = this.container.createDiv({ cls: "gravity-info-banner" });
+      banner.createEl("strong", { text: "Adaptive filtering active:" });
+      for (const s of adjusted) {
+        banner.createEl("div", {
+          text: `${s.type} — ${s.reason ?? s.status}`,
+        });
+      }
+    }
 
     if (visible.length === 0) {
       const empty = this.container.createDiv({ cls: "gravity-empty-state" });

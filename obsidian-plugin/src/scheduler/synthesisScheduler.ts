@@ -1,5 +1,10 @@
 import type { AgyBridge } from "../bridge/agyBridge";
 import type { EventJournal } from "../memory/eventJournal";
+import {
+  applyStatsToProposals,
+  computeProposalTypeStats,
+  formatStatsGuidanceForPrompt,
+} from "../memory/feedbackStats";
 import type { ProposalStore } from "../memory/proposalStore";
 import type { VaultMemoryManager } from "../memory/vaultBootstrap";
 import type { GravitySettings, SynthesisResult } from "../types";
@@ -148,7 +153,9 @@ export class SynthesisScheduler {
     );
     try {
       const allNotes = this.deps.listVaultMarkdownPaths().slice(0, 120);
-      const recentFeedback = this.deps.memory.readRecentFeedback(15);
+      const allFeedback = this.deps.memory.readRecentFeedback(200);
+      const recentFeedback = allFeedback.slice(-15);
+      const typeStats = computeProposalTypeStats(allFeedback);
       const pendingProposals = this.deps.proposals.listPending();
       const agentFolder = this.deps.getSettings().agentFolder || "_gravity";
 
@@ -183,6 +190,9 @@ export class SynthesisScheduler {
         recentFeedback
           .map((f) => `- [${f.outcome}] ${f.proposalType} on ${f.targetPath}: ${f.title}${f.reason ? ` (reason: ${f.reason})` : ""}`)
           .join("\n") || "(none yet)",
+        "",
+        "Learned proposal-type guidance (30d rolling approval stats):",
+        formatStatsGuidanceForPrompt(typeStats),
       ].join("\n");
 
       const result = await this.deps.bridge.runStructuredJob<SynthesisResult>(prompt, {
@@ -191,28 +201,43 @@ export class SynthesisScheduler {
         timeoutMs: 180_000,
       });
 
+      const filtered = applyStatsToProposals(result.proposals ?? [], typeStats);
+      const adjustedResult: SynthesisResult = {
+        ...result,
+        proposals: filtered.kept,
+        ...(filtered.suppressed.length > 0
+          ? {
+              suppressedProposals: filtered.suppressed.map((s) => ({
+                title: s.proposal.title,
+                type: s.proposal.type,
+                reason: s.reason,
+              })),
+            }
+          : {}),
+      };
+
       if (isDryRun) {
         return {
-          ...result,
+          ...adjustedResult,
           dryRun: true,
         };
       }
 
-      if (result.vaultShapeInsight?.trim()) {
-        this.deps.memory.saveVaultShapeInsight(result.vaultShapeInsight);
+      if (adjustedResult.vaultShapeInsight?.trim()) {
+        this.deps.memory.saveVaultShapeInsight(adjustedResult.vaultShapeInsight);
       }
-      if (result.digestMarkdown?.trim()) {
-        await this.deps.memory.saveDigest(result.digestMarkdown);
+      if (adjustedResult.digestMarkdown?.trim()) {
+        await this.deps.memory.saveDigest(adjustedResult.digestMarkdown);
       }
-      if (Array.isArray(result.memoryUpdates) && result.memoryUpdates.length > 0) {
-        await this.deps.memory.applyMemoryUpdates(result.memoryUpdates);
+      if (Array.isArray(adjustedResult.memoryUpdates) && adjustedResult.memoryUpdates.length > 0) {
+        await this.deps.memory.applyMemoryUpdates(adjustedResult.memoryUpdates);
       }
-      if (Array.isArray(result.proposals) && result.proposals.length > 0) {
-        this.deps.proposals.addProposals(result.proposals);
+      if (Array.isArray(adjustedResult.proposals) && adjustedResult.proposals.length > 0) {
+        this.deps.proposals.addProposals(adjustedResult.proposals);
       }
 
       this.deps.journal.advanceCursor(nextCursorLine);
-      return result;
+      return adjustedResult;
     } finally {
       this.running = false;
       this.deps.onStatusChange?.(null);

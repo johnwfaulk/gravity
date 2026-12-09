@@ -79,4 +79,78 @@ describe("SynthesisScheduler", () => {
     expect(proposals.listPending()).toHaveLength(0);
     expect(fs.existsSync(path.join(vaultRoot, "_gravity"))).toBe(false);
   });
+
+  it("feeds rolling approval stats into synthesis prompt and suppresses low-approval proposal types", async () => {
+    const vaultRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gravity-suppress-"));
+    const settings = { ...DEFAULT_SETTINGS };
+    const memory = new VaultMemoryManager(vaultRoot, "gravity-agent", () => settings);
+    const journal = new EventJournal(memory.getStateDir(), () => settings.ignoredFolders, 0);
+    const proposals = new ProposalStore(memory.getStateDir(), async (r) => {
+      await memory.recordFeedback(r);
+    });
+
+    // Seed 5 rejections for update-frontmatter -> 0% approval -> suppressed
+    const nowIso = new Date().toISOString();
+    for (let i = 0; i < 5; i++) {
+      await memory.recordFeedback({
+        ts: nowIso,
+        proposalId: `rej-${i}`,
+        proposalType: "update-frontmatter",
+        targetPath: `Note${i}.md`,
+        title: "Add tags",
+        outcome: "rejected",
+        reason: "No auto tags",
+      });
+    }
+
+    const mockResult: SynthesisResult = {
+      summary: "Checked vault.",
+      vaultShapeInsight: "Flat vault.",
+      digestMarkdown: "# Digest",
+      memoryUpdates: [],
+      proposals: [
+        {
+          id: "suppressed-1",
+          type: "update-frontmatter",
+          title: "Add tags to Note",
+          rationale: "Frontmatter",
+          confidence: 0.9,
+          targetPath: "Note.md",
+          operation: { kind: "frontmatter", frontmatterPatch: { tags: ["x"] } },
+        },
+        {
+          id: "kept-1",
+          type: "add-links",
+          title: "Link Note to Index",
+          rationale: "Related",
+          confidence: 0.88,
+          targetPath: "Note.md",
+          operation: { kind: "append", content: "- [[Index]]" },
+        },
+      ],
+    };
+
+    const runStructuredJob = vi.fn().mockResolvedValue(mockResult);
+    const bridge = { runStructuredJob } as unknown as AgyBridge;
+
+    const scheduler = new SynthesisScheduler({
+      vaultRoot,
+      bridge,
+      journal,
+      memory,
+      proposals,
+      getSettings: () => settings,
+      listVaultMarkdownPaths: () => ["Note.md", "Index.md"],
+    });
+
+    const result = await scheduler.runSynthesis(true);
+    expect(runStructuredJob).toHaveBeenCalledTimes(1);
+    const sentPrompt = runStructuredJob.mock.calls[0][0] as string;
+    expect(sentPrompt).toContain("SUPPRESS `update-frontmatter`");
+
+    expect(result?.proposals.map((p) => p.id)).toEqual(["kept-1"]);
+    expect(result?.suppressedProposals).toHaveLength(1);
+    expect(result?.suppressedProposals?.[0].type).toBe("update-frontmatter");
+    expect(proposals.listPending().map((p) => p.id)).toEqual(["kept-1"]);
+  });
 });
