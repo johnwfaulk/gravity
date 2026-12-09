@@ -121,7 +121,12 @@ export class ChatTab {
   private getContextChipLabel(): string {
     const active = this.plugin.app.workspace.getActiveFile();
     if (!this.includeActiveNote) return "Active note: Off";
-    return active ? `Context: ${active.basename}` : "Context: Active note";
+    if (!active) return "Context: Active note";
+    const exclusion = this.plugin.isNoteExcluded(active);
+    if (exclusion.excluded) {
+      return `Context: Excluded (${exclusion.reason})`;
+    }
+    return `Context: ${active.basename}`;
   }
 
   private renderMessages(): void {
@@ -181,7 +186,7 @@ export class ChatTab {
     let fullPrompt = userText;
     if (this.includeActiveNote) {
       const activeFile = this.plugin.app.workspace.getActiveFile();
-      if (activeFile) {
+      if (activeFile && !this.plugin.isNoteExcluded(activeFile).excluded) {
         const content = await this.plugin.app.vault.cachedRead(activeFile);
         const clipped = content.length > 6000 ? content.slice(0, 6000) + "\n...(truncated)" : content;
         fullPrompt = `[Active Obsidian Note: ${activeFile.path}]\n${clipped}\n\n[User Request]\n${userText}`;

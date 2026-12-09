@@ -20,6 +20,47 @@ export class GravitySettingTab extends PluginSettingTab {
       cls: "setting-item-description",
     });
 
+    // Prominent Privacy & Exclusions section
+    containerEl.createEl("h3", { text: "Privacy & Exclusions" });
+
+    new Setting(containerEl)
+      .setName("Ignored folders")
+      .setDesc(
+        "Comma-separated folder prefixes completely excluded from the event journal, synthesis, active-note chat context, and suggestions."
+      )
+      .addText((text) =>
+        text
+          .setPlaceholder(".obsidian, .trash, _gravity, Private")
+          .setValue(this.plugin.settings.ignoredFolders.join(", "))
+          .onChange(async (value) => {
+            this.plugin.settings.ignoredFolders = value
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Excluded tags")
+      .setDesc(
+        "Comma-separated tags (e.g. #private, #confidential). Notes with these tags in frontmatter or body are never observed, synthesized, or attached to chat."
+      )
+      .addText((text) =>
+        text
+          .setPlaceholder("#private, #confidential")
+          .setValue(this.plugin.settings.ignoredTags.join(", "))
+          .onChange(async (value) => {
+            this.plugin.settings.ignoredTags = value
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+            await this.plugin.saveSettings();
+          })
+      );
+
+    containerEl.createEl("h3", { text: "Antigravity Backend & Synthesis" });
+
     new Setting(containerEl)
       .setName("Antigravity CLI path")
       .setDesc("Absolute path to the `agy` binary (Obsidian on macOS often omits ~/.local/bin from PATH).")
@@ -143,22 +184,6 @@ export class GravitySettingTab extends PluginSettingTab {
             const parsed = Number.parseInt(value, 10);
             this.plugin.settings.proposalExpiryDays =
               Number.isFinite(parsed) && parsed >= 1 ? parsed : 14;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
-      .setName("Ignored folders")
-      .setDesc("Comma-separated folder prefixes ignored by the event journal and synthesis.")
-      .addText((text) =>
-        text
-          .setPlaceholder(".obsidian, .trash, _gravity")
-          .setValue(this.plugin.settings.ignoredFolders.join(", "))
-          .onChange(async (value) => {
-            this.plugin.settings.ignoredFolders = value
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean);
             await this.plugin.saveSettings();
           })
       );

@@ -11,6 +11,7 @@ export interface GravitySettings {
   maxPendingProposals: number;
   proposalExpiryDays: number;
   ignoredFolders: string[];
+  ignoredTags: string[];
   enableGitVersioning: boolean;
   schemaPathOverride: string;
 }
@@ -25,6 +26,7 @@ export const DEFAULT_SETTINGS: GravitySettings = {
   maxPendingProposals: 10,
   proposalExpiryDays: 14,
   ignoredFolders: [".obsidian", ".trash", "_gravity"],
+  ignoredTags: ["#private"],
   enableGitVersioning: false,
   schemaPathOverride: "",
 };

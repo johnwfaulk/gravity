@@ -2,6 +2,7 @@ import { FileSystemAdapter, Notice, Plugin, TFile } from "obsidian";
 import { AgyBridge } from "./bridge/agyBridge";
 import { EventJournal } from "./memory/eventJournal";
 import { computeMoveImpact, type MoveImpactReport } from "./memory/moveImpact";
+import { evaluateNoteExclusion, type ExclusionDecision } from "./memory/privacyFilter";
 import { ProposalStore, type VaultFileAdapter } from "./memory/proposalStore";
 import { VaultMemoryManager } from "./memory/vaultBootstrap";
 import { SynthesisScheduler } from "./scheduler/synthesisScheduler";
@@ -31,7 +32,11 @@ export default class GravityPlugin extends Plugin {
     this.memory = new VaultMemoryManager(vaultRoot, this.manifest.id, () => this.settings);
     this.journal = new EventJournal(
       this.memory.getStateDir(),
-      () => this.settings.ignoredFolders
+      () => this.settings.ignoredFolders,
+      1500,
+      {
+        isExtraExcluded: (vaultPath) => this.isNoteExcluded(vaultPath).excluded,
+      }
     );
     this.proposals = new ProposalStore(this.memory.getStateDir(), async (record) => {
       await this.memory.recordFeedback(record);
@@ -47,8 +52,12 @@ export default class GravityPlugin extends Plugin {
       listVaultMarkdownPaths: () =>
         this.app.vault
           .getMarkdownFiles()
-          .map((f) => f.path)
-          .filter((p) => !this.journal.isIgnored(p)),
+          .filter((f) => !this.isNoteExcluded(f).excluded)
+          .map((f) => f.path),
+      countExcludedMarkdownPaths: () =>
+        this.app.vault
+          .getMarkdownFiles()
+          .filter((f) => this.isNoteExcluded(f).excluded).length,
       onStatusChange: (status) => {
         for (const leaf of this.app.workspace.getLeavesOfType(GRAVITY_VIEW_TYPE)) {
           const view = leaf.view;
@@ -169,6 +178,42 @@ export default class GravityPlugin extends Plugin {
       return adapter.getBasePath();
     }
     return null;
+  }
+
+  getCachedTagsForFile(file: TFile): string[] {
+    const cache = this.app.metadataCache.getFileCache(file);
+    const tags: string[] = [];
+    if (cache?.tags) {
+      for (const t of cache.tags) {
+        if (t.tag) tags.push(t.tag);
+      }
+    }
+    const fmTags = cache?.frontmatter?.tags ?? cache?.frontmatter?.tag;
+    if (Array.isArray(fmTags)) {
+      for (const t of fmTags) {
+        if (typeof t === "string") tags.push(t);
+      }
+    } else if (typeof fmTags === "string") {
+      for (const t of fmTags.split(/[,\s]+/)) {
+        if (t.trim()) tags.push(t.trim());
+      }
+    }
+    return tags;
+  }
+
+  isNoteExcluded(fileOrPath: TFile | string): ExclusionDecision {
+    const file =
+      typeof fileOrPath === "string"
+        ? this.app.vault.getAbstractFileByPath(fileOrPath)
+        : fileOrPath;
+    const vaultPath = typeof fileOrPath === "string" ? fileOrPath : fileOrPath.path;
+    const tags = file instanceof TFile ? this.getCachedTagsForFile(file) : [];
+    return evaluateNoteExclusion({
+      path: vaultPath,
+      tags,
+      ignoredFolders: this.settings.ignoredFolders,
+      ignoredTags: this.settings.ignoredTags ?? [],
+    });
   }
 
   async activateView(): Promise<GravityView | null> {
