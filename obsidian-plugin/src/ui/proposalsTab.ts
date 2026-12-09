@@ -109,6 +109,85 @@ export class ProposalsTab {
       });
     }
 
+    // Move impact preview (inbound links, embeds, attachments) before approval
+    let selectedAttachmentMoves: Array<{ from: string; to: string }> = [];
+    if (
+      proposal.status === "pending" &&
+      proposal.operation.kind === "move" &&
+      proposal.operation.destinationPath
+    ) {
+      const impactBox = card.createDiv({ cls: "gravity-impact-box" });
+      impactBox.createEl("div", {
+        cls: "gravity-muted",
+        text: "Analyzing inbound links, embeds & attachments...",
+      });
+      const destPath = proposal.operation.destinationPath;
+      void this.plugin.computeMoveImpact(proposal.targetPath, destPath).then((report) => {
+        if (!impactBox.isConnected) return;
+        impactBox.empty();
+        impactBox.createEl("div", {
+          cls: "gravity-impact-heading",
+          text: "Move impact (via fileManager.renameFile — links auto-update):",
+        });
+        const linksText =
+          report.inboundLinks.length > 0
+            ? `Inbound links (${report.inboundLinks.length}): ${report.inboundLinks.slice(0, 5).join(", ")}${report.inboundLinks.length > 5 ? "…" : ""}`
+            : "Inbound links: none";
+        impactBox.createEl("div", { cls: "gravity-impact-row", text: linksText });
+
+        const embedsText =
+          report.inboundEmbeds.length > 0
+            ? `Inbound embeds (${report.inboundEmbeds.length}): ${report.inboundEmbeds.slice(0, 5).join(", ")}${report.inboundEmbeds.length > 5 ? "…" : ""}`
+            : "Inbound embeds: none";
+        impactBox.createEl("div", { cls: "gravity-impact-row", text: embedsText });
+
+        if (report.attachments.length > 0) {
+          const attSummary = report.attachments
+            .map(
+              (a) =>
+                `${a.resolvedPath}${a.isImage ? " (image)" : " (attachment)"}${
+                  a.sharedWithOtherNotes.length > 0 ? " [shared]" : ""
+                }`
+            )
+            .join(", ");
+          impactBox.createEl("div", {
+            cls: "gravity-impact-row",
+            text: `Attachments & embeds (${report.attachments.length}): ${attSummary}`,
+          });
+
+          const coLocatedUnshared = report.attachments.filter(
+            (a) => a.isCoLocated && a.sharedWithOtherNotes.length === 0
+          );
+          if (coLocatedUnshared.length > 0) {
+            const label = impactBox.createEl("label", { cls: "gravity-impact-checkbox" });
+            const checkbox = label.createEl("input", { attr: { type: "checkbox" } });
+            label.appendText(
+              ` Also move ${coLocatedUnshared.length} co-located attachment${
+                coLocatedUnshared.length === 1 ? "" : "s"
+              } alongside note`
+            );
+            checkbox.addEventListener("change", () => {
+              selectedAttachmentMoves = checkbox.checked
+                ? coLocatedUnshared.map((a) => ({
+                    from: a.resolvedPath,
+                    to: a.suggestedDestinationPath,
+                  }))
+                : [];
+            });
+          }
+        } else {
+          impactBox.createEl("div", {
+            cls: "gravity-impact-row",
+            text: "Attachments & embedded images: none",
+          });
+        }
+
+        for (const warn of report.warnings) {
+          impactBox.createEl("div", { cls: "gravity-impact-warning", text: `⚠ ${warn}` });
+        }
+      });
+    }
+
     // Operation preview / editable content (enables PRELUDE implicit edit learning)
     let editArea: HTMLTextAreaElement | null = null;
     const op = proposal.operation;
@@ -194,7 +273,13 @@ export class ProposalsTab {
       approveBtn.disabled = true;
       try {
         const edited = editArea ? editArea.value : undefined;
-        const applied = await this.plugin.applyProposal(proposal.id, edited);
+        const applied = await this.plugin.applyProposal(
+          proposal.id,
+          edited,
+          selectedAttachmentMoves.length > 0
+            ? { attachmentMoves: selectedAttachmentMoves }
+            : undefined
+        );
         new Notice(
           applied.status === "edited"
             ? "Applied edited proposal & logged your preference!"

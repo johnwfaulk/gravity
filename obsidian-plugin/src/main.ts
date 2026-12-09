@@ -1,6 +1,7 @@
 import { FileSystemAdapter, Notice, Plugin, TFile } from "obsidian";
 import { AgyBridge } from "./bridge/agyBridge";
 import { EventJournal } from "./memory/eventJournal";
+import { computeMoveImpact, type MoveImpactReport } from "./memory/moveImpact";
 import { ProposalStore, type VaultFileAdapter } from "./memory/proposalStore";
 import { VaultMemoryManager } from "./memory/vaultBootstrap";
 import { SynthesisScheduler } from "./scheduler/synthesisScheduler";
@@ -260,6 +261,28 @@ export default class GravityPlugin extends Plugin {
 
   async revertProposal(id: string, reason?: string): Promise<Proposal> {
     return this.proposals.revertProposal(id, this.createVaultFileAdapter(), reason);
+  }
+
+  async computeMoveImpact(targetPath: string, destinationPath: string): Promise<MoveImpactReport> {
+    const mdFiles = this.app.vault.getMarkdownFiles();
+    const vaultNotes = await Promise.all(
+      mdFiles.map(async (f) => ({
+        path: f.path,
+        content: await this.app.vault.cachedRead(f),
+      }))
+    );
+    const allVaultPaths = this.app.vault.getFiles().map((f) => f.path);
+    const resolvedLinks = this.app.metadataCache.resolvedLinks as
+      | Record<string, Record<string, number>>
+      | undefined;
+
+    return computeMoveImpact({
+      targetPath,
+      destinationPath,
+      vaultNotes,
+      allVaultPaths,
+      resolvedLinks,
+    });
   }
 
   async loadSettings(): Promise<void> {

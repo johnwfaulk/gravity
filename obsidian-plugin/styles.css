@@ -311,3 +311,35 @@
   color: var(--text-muted);
   font-style: italic;
 }
+
+.gravity-impact-box {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--background-primary);
+  font-size: var(--font-ui-smaller);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.gravity-impact-heading {
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.gravity-impact-row {
+  color: var(--text-muted);
+}
+
+.gravity-impact-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  cursor: pointer;
+}
+
+.gravity-impact-warning {
+  color: var(--text-warning);
+}
