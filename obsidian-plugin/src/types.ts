@@ -91,13 +91,45 @@ export interface Proposal {
   editedContent?: string;
 }
 
+export type MemoryOrigin = "user_explicit" | "user_edit" | "vault_note";
+
+export type MemorySectionKey =
+  | "user_model"
+  | "emerging_taxonomy"
+  | "active_focus"
+  | "recent_feedback";
+
+export interface MemoryBullet {
+  section: MemorySectionKey;
+  index: number;
+  raw: string;
+  text: string;
+  createdDate: string;
+  origin: MemoryOrigin;
+  expires: string; // ISO date YYYY-MM-DD, "+90d", or "never"
+  pinned: boolean;
+  contested: boolean;
+  sourceNote?: string;
+}
+
+export interface MemoryAuditRecord {
+  ts: string;
+  action: "edit" | "delete" | "pin" | "unpin" | "teach";
+  section: MemorySectionKey;
+  origin: "user_explicit";
+  previousText?: string;
+  newText?: string;
+  sourceNote?: string;
+}
+
 export interface MemoryUpdate {
   action: "accept" | "contest" | "revoke" | "resolve";
   section: "user_model" | "emerging_taxonomy" | "active_focus";
   text: string;
   replaces?: string;
   sourceNote?: string;
-  origin: "user_explicit" | "user_edit" | "vault_note";
+  origin: MemoryOrigin;
+  pinned?: boolean;
 }
 
 export interface SynthesisResult {

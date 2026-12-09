@@ -2,7 +2,15 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { FeedbackRecord, GravitySettings, MemoryUpdate } from "../types";
+import type {
+  FeedbackRecord,
+  GravitySettings,
+  MemoryAuditRecord,
+  MemoryBullet,
+  MemoryOrigin,
+  MemorySectionKey,
+  MemoryUpdate,
+} from "../types";
 
 const execFileAsync = promisify(execFile);
 
@@ -15,11 +23,18 @@ export interface BrainSectionMap {
   recent_feedback: string[];
 }
 
-const SECTION_HEADINGS: Record<keyof BrainSectionMap, string> = {
+export const SECTION_HEADINGS: Record<MemorySectionKey, string> = {
   user_model: "## User Model",
   emerging_taxonomy: "## Emerging Taxonomy",
   active_focus: "## Active Focus",
   recent_feedback: "## Recent Feedback",
+};
+
+export const SECTION_LABELS: Record<MemorySectionKey, string> = {
+  user_model: "User Model",
+  emerging_taxonomy: "Emerging Taxonomy",
+  active_focus: "Active Focus",
+  recent_feedback: "Recent Feedback",
 };
 
 export function todayIsoDate(now = new Date()): string {
@@ -33,10 +48,102 @@ export function addDaysIso(days: number, now = new Date()): string {
 
 export function formatMemoryBullet(update: MemoryUpdate, now = new Date()): string {
   const date = todayIsoDate(now);
-  const expires = addDaysIso(90, now);
-  const sourceSuffix = update.sourceNote ? ` (source: [[${update.sourceNote.replace(/\.md$/i, "")}]])` : "";
+  const pinned = Boolean(update.pinned);
+  const expires = pinned ? "never" : addDaysIso(90, now);
+  const pinnedPart = pinned ? " | pinned" : "";
+  const sourceSuffix = update.sourceNote
+    ? ` (source: [[${update.sourceNote.replace(/\.md$/i, "")}]])`
+    : "";
   const prefix = update.action === "contest" ? "[CONTESTED] " : "";
-  return `- [${date} | origin:${update.origin} | expires:${expires}] ${prefix}${update.text.trim()}${sourceSuffix}`;
+  return `- [${date} | origin:${update.origin}${pinnedPart} | expires:${expires}] ${prefix}${update.text.trim()}${sourceSuffix}`;
+}
+
+export function serializeMemoryBullet(bullet: MemoryBullet): string {
+  const date = bullet.createdDate || todayIsoDate();
+  const pinnedPart = bullet.pinned ? " | pinned" : "";
+  const expires = bullet.pinned ? "never" : bullet.expires || addDaysIso(90);
+  const contestedPart = bullet.contested ? "[CONTESTED] " : "";
+  const sourceSuffix = bullet.sourceNote
+    ? ` (source: [[${bullet.sourceNote.replace(/\.md$/i, "")}]])`
+    : "";
+  return `- [${date} | origin:${bullet.origin}${pinnedPart} | expires:${expires}] ${contestedPart}${bullet.text.trim()}${sourceSuffix}`;
+}
+
+export function parseMemoryBullet(
+  rawLine: string,
+  section: MemorySectionKey,
+  index: number
+): MemoryBullet {
+  const trimmed = rawLine.trim();
+  const withoutDash = trimmed.replace(/^-\s+/, "");
+
+  let createdDate = "";
+  let origin: MemoryOrigin = section === "recent_feedback" ? "user_explicit" : "vault_note";
+  let expires = "";
+  let pinned = false;
+  let rest = withoutDash;
+
+  const metaMatch = withoutDash.match(/^\[([^\]]+)\]\s*(.*)$/);
+  if (metaMatch) {
+    const meta = metaMatch[1];
+    rest = metaMatch[2] ?? "";
+    const parts = meta.split("|").map((p) => p.trim());
+    for (const part of parts) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(part)) {
+        createdDate = part;
+      } else if (part.startsWith("origin:")) {
+        const val = part.slice("origin:".length).trim();
+        if (val === "user_explicit" || val === "user_edit" || val === "vault_note") {
+          origin = val;
+        }
+      } else if (part.startsWith("expires:")) {
+        expires = part.slice("expires:".length).trim();
+      } else if (part === "pinned") {
+        pinned = true;
+      }
+    }
+  }
+
+  if (expires === "never") {
+    pinned = true;
+  }
+
+  let contested = false;
+  if (rest.startsWith("[CONTESTED] ")) {
+    contested = true;
+    rest = rest.slice("[CONTESTED] ".length);
+  }
+
+  let sourceNote: string | undefined;
+  const sourceMatch = rest.match(/\s*\(source:\s*\[\[([^\]]+)\]\]\)\s*$/);
+  if (sourceMatch) {
+    sourceNote = sourceMatch[1];
+    rest = rest.slice(0, sourceMatch.index).trim();
+  }
+
+  return {
+    section,
+    index,
+    raw: trimmed,
+    text: rest.trim(),
+    createdDate,
+    origin,
+    expires: pinned ? "never" : expires || (createdDate ? addDaysIso(90, new Date(`${createdDate}T00:00:00Z`)) : "+90d"),
+    pinned,
+    contested,
+    ...(sourceNote ? { sourceNote } : {}),
+  };
+}
+
+export function parseAllMemoryBullets(markdown: string): MemoryBullet[] {
+  const sections = parseBrainMarkdown(markdown);
+  const bullets: MemoryBullet[] = [];
+  for (const section of Object.keys(SECTION_HEADINGS) as MemorySectionKey[]) {
+    sections[section].forEach((rawLine, index) => {
+      bullets.push(parseMemoryBullet(rawLine, section, index));
+    });
+  }
+  return bullets;
 }
 
 export function parseBrainMarkdown(content: string): BrainSectionMap {
@@ -213,6 +320,14 @@ export class VaultMemoryManager {
     const brainPath = this.getBrainPath();
     if (!fs.existsSync(brainPath)) return "";
     return fs.readFileSync(brainPath, "utf8");
+  }
+
+  listMemoryBullets(): MemoryBullet[] {
+    return parseAllMemoryBullets(this.readBrain());
+  }
+
+  getBrainByteSize(): number {
+    return Buffer.byteLength(this.readBrain(), "utf8");
   }
 
   saveVaultShapeInsight(insight: string, now = new Date()): void {

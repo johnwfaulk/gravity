@@ -6,6 +6,7 @@ import {
   BRAIN_CHAR_BUDGET,
   VaultMemoryManager,
   applyMemoryUpdatesToMarkdown,
+  parseAllMemoryBullets,
 } from "../src/memory/vaultBootstrap";
 import { DEFAULT_SETTINGS } from "../src/types";
 
@@ -76,5 +77,43 @@ describe("VaultMemoryManager & governed brain updates", () => {
 
     expect(after.markdown).not.toContain("Likes daily folder splits");
     expect(after.archived[0]).toContain("revoked");
+  });
+
+  it("parses memory bullets with origin, createdDate, expiry, pinned status, and sourceNote", () => {
+    const md = [
+      "# Gravity Brain",
+      "",
+      "## User Model",
+      "- [2026-12-09 | origin:user_explicit | pinned | expires:never] Always use ISO dates (source: [[Preferences]])",
+      "- [2026-12-01 | origin:user_edit | expires:2027-03-01] Prefers short link sections",
+      "",
+      "## Emerging Taxonomy",
+      "- [2026-12-05 | origin:vault_note | expires:2027-03-05] Recipes cluster emerging",
+    ].join("\n");
+
+    const bullets = parseAllMemoryBullets(md);
+    expect(bullets).toHaveLength(3);
+    expect(bullets[0]).toMatchObject({
+      section: "user_model",
+      origin: "user_explicit",
+      createdDate: "2026-12-09",
+      expires: "never",
+      pinned: true,
+      text: "Always use ISO dates",
+      sourceNote: "Preferences",
+    });
+    expect(bullets[1]).toMatchObject({
+      section: "user_model",
+      origin: "user_edit",
+      createdDate: "2026-12-01",
+      expires: "2027-03-01",
+      pinned: false,
+    });
+    expect(bullets[2]).toMatchObject({
+      section: "emerging_taxonomy",
+      origin: "vault_note",
+      createdDate: "2026-12-05",
+      expires: "2027-03-05",
+    });
   });
 });

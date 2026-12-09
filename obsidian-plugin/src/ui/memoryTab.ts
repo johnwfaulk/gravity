@@ -1,0 +1,100 @@
+import type GravityPlugin from "../main";
+import { BRAIN_CHAR_BUDGET, SECTION_LABELS } from "../memory/vaultBootstrap";
+import type { MemoryBullet, MemorySectionKey } from "../types";
+
+export class MemoryTab {
+  private container: HTMLElement;
+  private plugin: GravityPlugin;
+
+  constructor(container: HTMLElement, plugin: GravityPlugin) {
+    this.container = container;
+    this.plugin = plugin;
+  }
+
+  render(): void {
+    this.container.empty();
+    this.container.addClass("gravity-memory-tab");
+
+    const header = this.container.createDiv({ cls: "gravity-section-header" });
+    header.createEl("h4", { text: "What Gravity knows" });
+
+    const byteSize = this.plugin.memory.getBrainByteSize();
+    const pct = Math.min(100, Math.round((byteSize / BRAIN_CHAR_BUDGET) * 100));
+    const budgetBar = this.container.createDiv({ cls: "gravity-budget-card" });
+    const budgetTop = budgetBar.createDiv({ cls: "gravity-budget-top" });
+    budgetTop.createEl("span", { text: "Core memory injection size" });
+    budgetTop.createEl("span", {
+      cls: byteSize > BRAIN_CHAR_BUDGET ? "gravity-impact-warning" : "gravity-muted",
+      text: `${byteSize} / ${BRAIN_CHAR_BUDGET} bytes (${pct}%)`,
+    });
+    const track = budgetBar.createDiv({ cls: "gravity-budget-track" });
+    const fill = track.createDiv({ cls: "gravity-budget-fill" });
+    fill.style.width = `${pct}%`;
+
+    const bullets = this.plugin.memory.listMemoryBullets();
+    if (bullets.length === 0) {
+      const empty = this.container.createDiv({ cls: "gravity-empty-state" });
+      empty.createEl("h4", { text: "Nothing stored yet" });
+      empty.createEl("p", {
+        text: "Zero-folder start active. Gravity hasn't saved any memory bullets yet. Use 'Teach Gravity' or run Synthesis / Evolution to build vault memory.",
+      });
+      return;
+    }
+
+    const bySection = new Map<MemorySectionKey, MemoryBullet[]>();
+    for (const b of bullets) {
+      const arr = bySection.get(b.section) ?? [];
+      arr.push(b);
+      bySection.set(b.section, arr);
+    }
+
+    for (const [section, items] of bySection.entries()) {
+      const secEl = this.container.createDiv({ cls: "gravity-brain-section" });
+      secEl.createEl("h4", { text: `${SECTION_LABELS[section]} (${items.length})` });
+      const list = secEl.createDiv({ cls: "gravity-memory-list" });
+      for (const bullet of items) {
+        this.renderBulletCard(list, bullet);
+      }
+    }
+  }
+
+  protected renderBulletCard(parent: HTMLElement, bullet: MemoryBullet): void {
+    const card = parent.createDiv({
+      cls: `gravity-memory-card ${bullet.pinned ? "is-pinned" : ""}`,
+    });
+
+    const metaRow = card.createDiv({ cls: "gravity-memory-meta" });
+    metaRow.createEl("span", {
+      cls: `gravity-badge gravity-origin-${bullet.origin}`,
+      text: `origin:${bullet.origin}`,
+    });
+    if (bullet.createdDate) {
+      metaRow.createEl("span", {
+        cls: "gravity-muted",
+        text: `Created: ${bullet.createdDate}`,
+      });
+    }
+    metaRow.createEl("span", {
+      cls: bullet.pinned ? "gravity-pinned-badge" : "gravity-muted",
+      text: bullet.pinned ? "Pinned (no expiry)" : `Expires: ${bullet.expires}`,
+    });
+
+    card.createEl("div", {
+      cls: "gravity-memory-text",
+      text: bullet.contested ? `[CONTESTED] ${bullet.text}` : bullet.text,
+    });
+
+    if (bullet.sourceNote) {
+      const srcRow = card.createDiv({ cls: "gravity-memory-source" });
+      srcRow.appendText("Source: ");
+      const link = srcRow.createEl("a", {
+        text: `[[${bullet.sourceNote}]]`,
+        cls: "gravity-note-link",
+      });
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        void this.plugin.app.workspace.openLinkText(bullet.sourceNote!, "", false);
+      });
+    }
+  }
+}

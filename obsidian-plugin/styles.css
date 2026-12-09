@@ -25,6 +25,7 @@
 
 .gravity-tabs-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 0 12px 8px;
   border-bottom: 1px solid var(--background-modifier-border);
@@ -342,4 +343,82 @@
 
 .gravity-impact-warning {
   color: var(--text-warning);
+}
+
+.gravity-memory-tab {
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gravity-memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gravity-memory-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--background-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.gravity-memory-card.is-pinned {
+  border-color: var(--interactive-accent);
+}
+
+.gravity-memory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.gravity-memory-text {
+  line-height: 1.4;
+}
+
+.gravity-memory-source {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.gravity-pinned-badge {
+  color: var(--text-accent);
+  font-weight: 600;
+}
+
+.gravity-budget-card {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  padding: 8px;
+  background: var(--background-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.gravity-budget-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-ui-smaller);
+}
+
+.gravity-budget-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--background-modifier-border);
+  overflow: hidden;
+}
+
+.gravity-budget-fill {
+  height: 100%;
+  background: var(--interactive-accent);
 }

@@ -2,11 +2,12 @@ import { ItemView, WorkspaceLeaf } from "obsidian";
 import type GravityPlugin from "../main";
 import { BrainTab } from "./brainTab";
 import { ChatTab } from "./chatTab";
+import { MemoryTab } from "./memoryTab";
 import { ProposalsTab } from "./proposalsTab";
 
 export const GRAVITY_VIEW_TYPE = "gravity-agent-sidebar";
 
-type ActiveTab = "chat" | "proposals" | "brain";
+export type ActiveTab = "chat" | "proposals" | "knows" | "brain";
 
 export class GravityView extends ItemView {
   private plugin: GravityPlugin;
@@ -16,6 +17,7 @@ export class GravityView extends ItemView {
   private bodyEl!: HTMLElement;
   private chatTab?: ChatTab;
   private proposalsTab?: ProposalsTab;
+  private memoryTab?: MemoryTab;
   private brainTab?: BrainTab;
   private unsubscribeProposals?: () => void;
 
@@ -55,6 +57,8 @@ export class GravityView extends ItemView {
       this.renderTabsBar();
       if (this.activeTab === "proposals") {
         this.proposalsTab?.render();
+      } else if (this.activeTab === "knows") {
+        this.memoryTab?.render();
       } else if (this.activeTab === "brain") {
         this.brainTab?.render();
       }
@@ -80,6 +84,8 @@ export class GravityView extends ItemView {
     this.renderTabsBar();
     if (this.activeTab === "proposals") {
       this.proposalsTab?.render();
+    } else if (this.activeTab === "knows") {
+      this.memoryTab?.render();
     } else if (this.activeTab === "brain") {
       this.brainTab?.render();
     }
@@ -101,6 +107,7 @@ export class GravityView extends ItemView {
         id: "proposals",
         label: pendingCount > 0 ? `Proposals (${pendingCount})` : "Proposals",
       },
+      { id: "knows", label: "What Gravity knows" },
       { id: "brain", label: "Brain" },
     ];
 
@@ -121,6 +128,9 @@ export class GravityView extends ItemView {
     } else if (this.activeTab === "proposals") {
       this.proposalsTab = new ProposalsTab(this.bodyEl, this.plugin);
       this.proposalsTab.render();
+    } else if (this.activeTab === "knows") {
+      this.memoryTab = new MemoryTab(this.bodyEl, this.plugin);
+      this.memoryTab.render();
     } else {
       this.brainTab = new BrainTab(this.bodyEl, this.plugin, this);
       this.brainTab.render();
