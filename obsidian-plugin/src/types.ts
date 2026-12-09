@@ -8,6 +8,8 @@ export interface GravitySettings {
   agentFolder: string;
   synthesisMode: SynthesisMode;
   dryRun: boolean;
+  maxPendingProposals: number;
+  proposalExpiryDays: number;
   ignoredFolders: string[];
   enableGitVersioning: boolean;
   schemaPathOverride: string;
@@ -20,6 +22,8 @@ export const DEFAULT_SETTINGS: GravitySettings = {
   agentFolder: "_gravity",
   synthesisMode: "manual",
   dryRun: false,
+  maxPendingProposals: 10,
+  proposalExpiryDays: 14,
   ignoredFolders: [".obsidian", ".trash", "_gravity"],
   enableGitVersioning: false,
   schemaPathOverride: "",
@@ -56,6 +60,7 @@ export type ProposalStatus =
   | "edited"
   | "rejected"
   | "reverted"
+  | "expired"
   | "failed";
 
 export interface FileSnapshotEntry {

@@ -17,8 +17,16 @@ export class ProposalsTab {
     this.container.empty();
     this.container.addClass("gravity-proposals-tab");
 
+    this.plugin.proposals.expireStaleProposals(this.plugin.settings.proposalExpiryDays);
+
+    const typeStats = computeProposalTypeStats(this.plugin.memory.readRecentFeedback(200));
+    const maxPending = this.plugin.settings.maxPendingProposals || 10;
+    const ranked = this.plugin.proposals.listPendingRanked({
+      stats: typeStats,
+      limit: maxPending,
+    });
+
     const all = this.plugin.proposals.listAll();
-    const pending = all.filter((p) => p.status === "pending");
     const resolved = all.filter((p) => p.status !== "pending");
     const recentlyUndoable = all
       .filter(
@@ -27,11 +35,15 @@ export class ProposalsTab {
           this.plugin.proposals.hasSnapshot(p.id)
       )
       .slice(0, 3);
-    const visible = this.showResolved ? all : pending;
+    const visible = this.showResolved ? all : ranked.visible;
 
     const header = this.container.createDiv({ cls: "gravity-section-header" });
+    const countLabel =
+      ranked.overflowCount > 0 && !this.showResolved
+        ? `Top ${ranked.visible.length} of ${ranked.totalPending} pending`
+        : `${ranked.totalPending} pending proposal${ranked.totalPending === 1 ? "" : "s"}`;
     header.createEl("span", {
-      text: `${pending.length} pending proposal${pending.length === 1 ? "" : "s"}`,
+      text: countLabel,
       cls: "gravity-count-label",
     });
 
@@ -55,8 +67,14 @@ export class ProposalsTab {
     });
     synthBtn.addEventListener("click", () => void this.plugin.runSynthesisWithNotice());
 
+    if (!this.showResolved && ranked.overflowCount > 0) {
+      this.container.createEl("div", {
+        cls: "gravity-muted",
+        text: `Showing top ${ranked.visible.length} ranked by estimated value (${ranked.overflowCount} lower-ranked deferred; unactioned proposals expire after ${this.plugin.settings.proposalExpiryDays}d).`,
+      });
+    }
+
     // Explain any suppressed or down-ranked proposal types based on rolling approval stats
-    const typeStats = computeProposalTypeStats(this.plugin.memory.readRecentFeedback(200));
     const adjusted = typeStats.filter(
       (s) => s.status === "suppressed" || s.status === "downranked"
     );

@@ -233,6 +233,7 @@ export class SynthesisScheduler {
         await this.deps.memory.applyMemoryUpdates(adjustedResult.memoryUpdates);
       }
       if (Array.isArray(adjustedResult.proposals) && adjustedResult.proposals.length > 0) {
+        this.deps.proposals.expireStaleProposals(this.deps.getSettings().proposalExpiryDays);
         this.deps.proposals.addProposals(adjustedResult.proposals);
       }
 

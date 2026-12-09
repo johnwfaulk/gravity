@@ -333,4 +333,60 @@ describe("ProposalStore", () => {
     expect(revertedFeedback).toHaveLength(4);
     expect(feedbacks.filter((f) => f.outcome === "rejected")).toHaveLength(0);
   });
+
+  it("ranks pending proposals by estimated value, caps to top N, and expires stale proposals", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gravity-prop-rank-"));
+    const store = new ProposalStore(tmp, async () => {});
+
+    // Add 12 proposals with varying confidences
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      id: `p-${i}`,
+      type: (i === 11 ? "update-frontmatter" : "add-links") as "update-frontmatter" | "add-links",
+      title: `Proposal ${i}`,
+      rationale: "Test",
+      confidence: 0.75 + i * 0.02,
+      targetPath: `Note-${i}.md`,
+      operation: { kind: "append" as const, content: "- [[Index]]" },
+    }));
+    store.addProposals(items);
+
+    const stats = [
+      {
+        type: "update-frontmatter" as const,
+        approved: 1,
+        edited: 0,
+        rejected: 4,
+        reverted: 0,
+        total: 5,
+        approvalRate: 0.2,
+        status: "suppressed" as const,
+        reason: "Low approval",
+      },
+      {
+        type: "add-links" as const,
+        approved: 5,
+        edited: 0,
+        rejected: 0,
+        reverted: 0,
+        total: 5,
+        approvalRate: 1.0,
+        status: "healthy" as const,
+      },
+    ];
+
+    const ranked = store.listPendingRanked({ stats, limit: 10 });
+    expect(ranked.totalPending).toBe(12);
+    expect(ranked.visible).toHaveLength(10);
+    expect(ranked.overflowCount).toBe(2);
+    // p-10 (healthy add-links, 0.95) should rank #1 while p-11 (suppressed update-frontmatter) drops into overflow
+    expect(ranked.visible[0].id).toBe("p-10");
+    expect(ranked.visible.some((p) => p.id === "p-11")).toBe(false);
+
+    // Expire proposals after 14 days
+    const future = new Date(Date.now() + 15 * 86_400_000);
+    const expired = store.expireStaleProposals(14, future);
+    expect(expired).toHaveLength(12);
+    expect(store.listPending()).toHaveLength(0);
+    expect(store.listAll().every((p) => p.status === "expired")).toBe(true);
+  });
 });

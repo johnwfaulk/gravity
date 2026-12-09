@@ -99,7 +99,10 @@ export class GravityView extends ItemView {
 
   private renderTabsBar(): void {
     this.tabsBarEl.empty();
-    const pendingCount = this.plugin.proposals.listPending().length;
+    const pendingCount = Math.min(
+      this.plugin.proposals.listPending().length,
+      this.plugin.settings.maxPendingProposals || 10
+    );
 
     const tabs: Array<{ id: ActiveTab; label: string }> = [
       { id: "chat", label: "Chat" },

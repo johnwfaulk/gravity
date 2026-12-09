@@ -118,6 +118,36 @@ export class GravitySettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("Max pending proposals shown")
+      .setDesc("Rank pending proposals by estimated value and display only the top N (default 10).")
+      .addText((text) =>
+        text
+          .setPlaceholder("10")
+          .setValue(String(this.plugin.settings.maxPendingProposals))
+          .onChange(async (value) => {
+            const parsed = Number.parseInt(value, 10);
+            this.plugin.settings.maxPendingProposals =
+              Number.isFinite(parsed) && parsed >= 1 ? parsed : 10;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Proposal expiry (days)")
+      .setDesc("Unactioned pending proposals (including lower-ranked overflow) expire after this many days.")
+      .addText((text) =>
+        text
+          .setPlaceholder("14")
+          .setValue(String(this.plugin.settings.proposalExpiryDays))
+          .onChange(async (value) => {
+            const parsed = Number.parseInt(value, 10);
+            this.plugin.settings.proposalExpiryDays =
+              Number.isFinite(parsed) && parsed >= 1 ? parsed : 14;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName("Ignored folders")
       .setDesc("Comma-separated folder prefixes ignored by the event journal and synthesis.")
       .addText((text) =>

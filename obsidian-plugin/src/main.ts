@@ -36,6 +36,7 @@ export default class GravityPlugin extends Plugin {
     this.proposals = new ProposalStore(this.memory.getStateDir(), async (record) => {
       await this.memory.recordFeedback(record);
     });
+    this.proposals.expireStaleProposals(this.settings.proposalExpiryDays);
     this.scheduler = new SynthesisScheduler({
       vaultRoot,
       bridge: this.bridge,

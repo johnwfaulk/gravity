@@ -1,6 +1,33 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { FeedbackRecord, FileSnapshotEntry, Proposal, ProposalSnapshot } from "../types";
+import type { ProposalTypeStats } from "./feedbackStats";
+import type {
+  FeedbackRecord,
+  FileSnapshotEntry,
+  Proposal,
+  ProposalSnapshot,
+  ProposalType,
+} from "../types";
+
+export function estimateProposalValue(
+  proposal: Pick<Proposal, "type" | "confidence">,
+  statsByType?: Map<ProposalType, ProposalTypeStats>
+): number {
+  const base = Math.max(0, Math.min(1, proposal.confidence ?? 0.5));
+  const stat = statsByType?.get(proposal.type);
+  if (!stat || stat.status === "insufficient-data") {
+    return base;
+  }
+  if (stat.status === "suppressed") {
+    return base * 0.25;
+  }
+  if (stat.status === "downranked") {
+    return base * 0.65;
+  }
+  // Healthy type: boost slightly proportional to approval rate (0.9x .. 1.15x)
+  const multiplier = 0.9 + stat.approvalRate * 0.25;
+  return base * multiplier;
+}
 
 export interface VaultFileAdapter {
   readNote(vaultPath: string): Promise<string | null>;
@@ -97,6 +124,60 @@ export class ProposalStore {
 
   listPending(): Proposal[] {
     return this.proposals.filter((p) => p.status === "pending");
+  }
+
+  /**
+   * Returns pending proposals ranked by estimated value (confidence × historical
+   * approval-rate multiplier), capped to the top `limit` entries.
+   */
+  listPendingRanked(options?: {
+    stats?: ProposalTypeStats[];
+    limit?: number;
+  }): { visible: Proposal[]; overflowCount: number; totalPending: number } {
+    const statsByType = new Map<ProposalType, ProposalTypeStats>();
+    for (const s of options?.stats ?? []) {
+      statsByType.set(s.type, s);
+    }
+
+    const pending = this.listPending().sort((a, b) => {
+      const diff =
+        estimateProposalValue(b, statsByType) - estimateProposalValue(a, statsByType);
+      if (Math.abs(diff) > 1e-6) return diff;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+    const limit =
+      options?.limit !== undefined && options.limit >= 1 ? options.limit : pending.length;
+    const visible = pending.slice(0, limit);
+    return {
+      visible,
+      overflowCount: Math.max(0, pending.length - visible.length),
+      totalPending: pending.length,
+    };
+  }
+
+  /**
+   * Marks pending proposals older than `expiryDays` as `expired`.
+   */
+  expireStaleProposals(expiryDays = 14, now = new Date()): Proposal[] {
+    const cutoffMs = now.getTime() - Math.max(1, expiryDays) * 86_400_000;
+    const expired: Proposal[] = [];
+    const nowIso = now.toISOString();
+
+    for (const p of this.proposals) {
+      if (p.status !== "pending") continue;
+      const createdMs = Date.parse(p.createdAt);
+      if (!Number.isNaN(createdMs) && createdMs < cutoffMs) {
+        p.status = "expired";
+        p.resolvedAt = nowIso;
+        expired.push(p);
+      }
+    }
+
+    if (expired.length > 0) {
+      this.persist();
+    }
+    return expired;
   }
 
   getById(id: string): Proposal | undefined {
