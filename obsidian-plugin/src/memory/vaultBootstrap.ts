@@ -181,11 +181,41 @@ export function parseBrainMarkdown(content: string): BrainSectionMap {
   return sections;
 }
 
-export function renderBrainMarkdown(sections: BrainSectionMap): {
+export function isBulletExpired(bullet: MemoryBullet, now = new Date()): boolean {
+  if (bullet.pinned || bullet.expires === "never") return false;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(bullet.expires)) {
+    return bullet.expires < todayIsoDate(now);
+  }
+  return false;
+}
+
+export function pruneExpiredBullets(
+  sections: BrainSectionMap,
+  now = new Date()
+): string[] {
+  const archived: string[] = [];
+  const today = todayIsoDate(now);
+  for (const key of Object.keys(SECTION_HEADINGS) as MemorySectionKey[]) {
+    const list = sections[key];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const parsed = parseMemoryBullet(list[i], key, i);
+      if (isBulletExpired(parsed, now)) {
+        archived.push(`${list[i]} (expired ${today} from ${key})`);
+        list.splice(i, 1);
+      }
+    }
+  }
+  return archived;
+}
+
+export function renderBrainMarkdown(
+  sections: BrainSectionMap,
+  now = new Date()
+): {
   markdown: string;
   archived: string[];
 } {
-  const archived: string[] = [];
+  const archived: string[] = pruneExpiredBullets(sections, now);
 
   const render = () => {
     const blocks: string[] = ["# Gravity Brain", ""];
@@ -201,7 +231,7 @@ export function renderBrainMarkdown(sections: BrainSectionMap): {
     return blocks.join("\n").trim() + "\n";
   };
 
-  // Enforce strict <= 2,500 char core budget by archiving oldest bullets first.
+  // Enforce strict <= 2,500 byte core budget by archiving oldest UNPINNED bullets first.
   let markdown = render();
   const pruneOrder: Array<keyof BrainSectionMap> = [
     "recent_feedback",
@@ -210,18 +240,42 @@ export function renderBrainMarkdown(sections: BrainSectionMap): {
     "user_model",
   ];
 
-  while (markdown.length > BRAIN_CHAR_BUDGET) {
+  const byteLen = (s: string) => Buffer.byteLength(s, "utf8");
+
+  while (byteLen(markdown) > BRAIN_CHAR_BUDGET) {
     let pruned = false;
-    for (const key of pruneOrder) {
-      if (sections[key].length > 1) {
-        const oldest = sections[key].shift();
-        if (oldest) {
-          archived.push(`${oldest} (archived from ${key})`);
-          pruned = true;
-          break;
+    // Pass 1: prefer pruning oldest unpinned bullet (leaving at least 1 if possible, or down to 0 if needed)
+    for (const minKeep of [1, 0]) {
+      for (const key of pruneOrder) {
+        const idx = sections[key].findIndex(
+          (line, i) => !parseMemoryBullet(line, key, i).pinned
+        );
+        if (idx !== -1 && sections[key].length > minKeep) {
+          const [removed] = sections[key].splice(idx, 1);
+          if (removed) {
+            archived.push(`${removed} (archived from ${key})`);
+            pruned = true;
+            break;
+          }
+        }
+      }
+      if (pruned) break;
+    }
+
+    // Pass 2: if only pinned bullets remain and we still exceed budget, prune oldest pinned
+    if (!pruned) {
+      for (const key of pruneOrder) {
+        if (sections[key].length > 0) {
+          const oldest = sections[key].shift();
+          if (oldest) {
+            archived.push(`${oldest} (archived from ${key} due to budget)`);
+            pruned = true;
+            break;
+          }
         }
       }
     }
+
     if (!pruned) break;
     markdown = render();
   }
@@ -274,7 +328,7 @@ export function applyMemoryUpdatesToMarkdown(
     }
   }
 
-  const rendered = renderBrainMarkdown(sections);
+  const rendered = renderBrainMarkdown(sections, now);
   return {
     markdown: rendered.markdown,
     archived: [...archived, ...rendered.archived],
@@ -374,6 +428,163 @@ export class VaultMemoryManager {
       .sort()
       .reverse()
       .map((f) => ({ name: f.replace(/\.md$/i, ""), relPath: `${folder}/digests/${f}` }));
+  }
+
+  private appendArchiveLines(lines: string[]): void {
+    if (lines.length === 0) return;
+    const agentDir = this.getAgentDir();
+    fs.mkdirSync(agentDir, { recursive: true });
+    const archivePath = path.join(agentDir, "archive.md");
+    const prefix = fs.existsSync(archivePath) ? "" : "# Gravity Memory Archive\n\n";
+    fs.appendFileSync(archivePath, prefix + lines.join("\n") + "\n", "utf8");
+  }
+
+  private recordMemoryAudit(record: MemoryAuditRecord): void {
+    const auditFile = path.join(this.getStateDir(), "memory-audit.jsonl");
+    fs.appendFileSync(auditFile, JSON.stringify(record) + "\n", "utf8");
+  }
+
+  readMemoryAudit(limit = 50): MemoryAuditRecord[] {
+    const auditFile = path.join(this.getStateDir(), "memory-audit.jsonl");
+    if (!fs.existsSync(auditFile)) return [];
+    const lines = fs
+      .readFileSync(auditFile, "utf8")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const records: MemoryAuditRecord[] = [];
+    for (const line of lines.slice(-limit)) {
+      try {
+        records.push(JSON.parse(line) as MemoryAuditRecord);
+      } catch {
+        // skip malformed
+      }
+    }
+    return records;
+  }
+
+  async editMemoryBullet(
+    section: MemorySectionKey,
+    index: number,
+    newText: string,
+    now = new Date()
+  ): Promise<MemoryBullet> {
+    const cleaned = newText.replace(/\s+/g, " ").trim();
+    if (!cleaned) {
+      throw new Error("Memory bullet text cannot be empty.");
+    }
+    const sections = parseBrainMarkdown(this.readBrain());
+    const list = sections[section];
+    if (!list || index < 0 || index >= list.length) {
+      throw new Error(`Memory bullet not found at ${section}[${index}]`);
+    }
+
+    const oldRaw = list[index];
+    const parsed = parseMemoryBullet(oldRaw, section, index);
+    const updated: MemoryBullet = {
+      ...parsed,
+      text: cleaned,
+      origin: "user_explicit",
+      createdDate: todayIsoDate(now),
+      expires: parsed.pinned ? "never" : addDaysIso(90, now),
+    };
+    list[index] = serializeMemoryBullet(updated);
+
+    const agentDir = this.getAgentDir();
+    fs.mkdirSync(agentDir, { recursive: true });
+    const { markdown, archived } = renderBrainMarkdown(sections, now);
+    fs.writeFileSync(this.getBrainPath(), markdown, "utf8");
+    this.appendArchiveLines([
+      `${oldRaw} (edited ${todayIsoDate(now)} | origin:user_explicit)`,
+      ...archived,
+    ]);
+    this.recordMemoryAudit({
+      ts: now.toISOString(),
+      action: "edit",
+      section,
+      origin: "user_explicit",
+      previousText: parsed.text,
+      newText: cleaned,
+      ...(parsed.sourceNote ? { sourceNote: parsed.sourceNote } : {}),
+    });
+
+    await this.maybeGitCommit("gravity: edit memory bullet (user_explicit)");
+    return { ...updated, raw: list[index] };
+  }
+
+  async deleteMemoryBullet(
+    section: MemorySectionKey,
+    index: number,
+    now = new Date()
+  ): Promise<void> {
+    const sections = parseBrainMarkdown(this.readBrain());
+    const list = sections[section];
+    if (!list || index < 0 || index >= list.length) {
+      throw new Error(`Memory bullet not found at ${section}[${index}]`);
+    }
+
+    const [removedRaw] = list.splice(index, 1);
+    const parsed = parseMemoryBullet(removedRaw, section, index);
+
+    const agentDir = this.getAgentDir();
+    fs.mkdirSync(agentDir, { recursive: true });
+    const { markdown, archived } = renderBrainMarkdown(sections, now);
+    fs.writeFileSync(this.getBrainPath(), markdown, "utf8");
+    this.appendArchiveLines([
+      `${removedRaw} (deleted ${todayIsoDate(now)} | origin:user_explicit)`,
+      ...archived,
+    ]);
+    this.recordMemoryAudit({
+      ts: now.toISOString(),
+      action: "delete",
+      section,
+      origin: "user_explicit",
+      previousText: parsed.text,
+      ...(parsed.sourceNote ? { sourceNote: parsed.sourceNote } : {}),
+    });
+
+    await this.maybeGitCommit("gravity: delete memory bullet (user_explicit)");
+  }
+
+  async togglePinMemoryBullet(
+    section: MemorySectionKey,
+    index: number,
+    now = new Date()
+  ): Promise<MemoryBullet> {
+    const sections = parseBrainMarkdown(this.readBrain());
+    const list = sections[section];
+    if (!list || index < 0 || index >= list.length) {
+      throw new Error(`Memory bullet not found at ${section}[${index}]`);
+    }
+
+    const parsed = parseMemoryBullet(list[index], section, index);
+    const nextPinned = !parsed.pinned;
+    const updated: MemoryBullet = {
+      ...parsed,
+      pinned: nextPinned,
+      expires: nextPinned ? "never" : addDaysIso(90, now),
+      origin: "user_explicit",
+    };
+    list[index] = serializeMemoryBullet(updated);
+
+    const agentDir = this.getAgentDir();
+    fs.mkdirSync(agentDir, { recursive: true });
+    const { markdown, archived } = renderBrainMarkdown(sections, now);
+    fs.writeFileSync(this.getBrainPath(), markdown, "utf8");
+    this.appendArchiveLines(archived);
+    this.recordMemoryAudit({
+      ts: now.toISOString(),
+      action: nextPinned ? "pin" : "unpin",
+      section,
+      origin: "user_explicit",
+      newText: parsed.text,
+      ...(parsed.sourceNote ? { sourceNote: parsed.sourceNote } : {}),
+    });
+
+    await this.maybeGitCommit(
+      nextPinned ? "gravity: pin memory bullet" : "gravity: unpin memory bullet"
+    );
+    return { ...updated, raw: list[index] };
   }
 
   /** Lazily writes `_gravity/brain.md` only when actual learning occurs. */

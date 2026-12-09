@@ -116,4 +116,68 @@ describe("VaultMemoryManager & governed brain updates", () => {
       expires: "2027-03-05",
     });
   });
+
+  it("supports editing, pinning, and deleting bullets logged as origin:user_explicit and exempts pinned bullets from TTL expiry", async () => {
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), "gravity-mem-ops-"));
+    const mgr = new VaultMemoryManager(vault, "gravity-agent", () => DEFAULT_SETTINGS);
+
+    const t0 = new Date("2026-01-01T00:00:00Z");
+    const seeded = applyMemoryUpdatesToMarkdown(
+      "",
+      [
+        {
+          action: "accept",
+          section: "user_model",
+          text: "Keep links concise",
+          origin: "vault_note",
+        },
+        {
+          action: "accept",
+          section: "user_model",
+          text: "Temporary focus note",
+          origin: "vault_note",
+        },
+      ],
+      t0
+    );
+    fs.mkdirSync(mgr.getAgentDir(), { recursive: true });
+    fs.writeFileSync(mgr.getBrainPath(), seeded.markdown, "utf8");
+
+    // Edit first bullet -> becomes origin:user_explicit and logs audit
+    const edited = await mgr.editMemoryBullet("user_model", 0, "Always keep links concise", t0);
+    expect(edited.origin).toBe("user_explicit");
+    expect(edited.text).toBe("Always keep links concise");
+
+    // Pin first bullet -> expires:never
+    const pinned = await mgr.togglePinMemoryBullet("user_model", 0, t0);
+    expect(pinned.pinned).toBe(true);
+    expect(pinned.expires).toBe("never");
+
+    // Advance clock 1 year later and apply a new update -> unpinned expired bullet pruned, pinned bullet survives!
+    const tFuture = new Date("2027-06-01T00:00:00Z");
+    const afterExpiry = applyMemoryUpdatesToMarkdown(
+      mgr.readBrain(),
+      [
+        {
+          action: "accept",
+          section: "active_focus",
+          text: "Fresh focus",
+          origin: "vault_note",
+        },
+      ],
+      tFuture
+    );
+    expect(afterExpiry.markdown).toContain("Always keep links concise");
+    expect(afterExpiry.markdown).not.toContain("Temporary focus note");
+    expect(afterExpiry.archived.some((a) => a.includes("Temporary focus note"))).toBe(true);
+
+    // Delete second bullet explicitly -> logged as origin:user_explicit
+    await mgr.deleteMemoryBullet("user_model", 1, t0);
+    const remaining = mgr.listMemoryBullets();
+    expect(remaining.map((b) => b.text)).toEqual(["Always keep links concise"]);
+
+    const audit = mgr.readMemoryAudit();
+    expect(audit.map((a) => a.action)).toEqual(["edit", "pin", "delete"]);
+    expect(audit.every((a) => a.origin === "user_explicit")).toBe(true);
+  });
 });

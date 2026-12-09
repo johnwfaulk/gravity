@@ -1,3 +1,4 @@
+import { Notice } from "obsidian";
 import type GravityPlugin from "../main";
 import { BRAIN_CHAR_BUDGET, SECTION_LABELS } from "../memory/vaultBootstrap";
 import type { MemoryBullet, MemorySectionKey } from "../types";
@@ -5,6 +6,7 @@ import type { MemoryBullet, MemorySectionKey } from "../types";
 export class MemoryTab {
   private container: HTMLElement;
   private plugin: GravityPlugin;
+  private editingKey: string | null = null;
 
   constructor(container: HTMLElement, plugin: GravityPlugin) {
     this.container = container;
@@ -59,6 +61,9 @@ export class MemoryTab {
   }
 
   protected renderBulletCard(parent: HTMLElement, bullet: MemoryBullet): void {
+    const bulletKey = `${bullet.section}:${bullet.index}`;
+    const isEditing = this.editingKey === bulletKey;
+
     const card = parent.createDiv({
       cls: `gravity-memory-card ${bullet.pinned ? "is-pinned" : ""}`,
     });
@@ -79,21 +84,89 @@ export class MemoryTab {
       text: bullet.pinned ? "Pinned (no expiry)" : `Expires: ${bullet.expires}`,
     });
 
-    card.createEl("div", {
-      cls: "gravity-memory-text",
-      text: bullet.contested ? `[CONTESTED] ${bullet.text}` : bullet.text,
-    });
-
-    if (bullet.sourceNote) {
-      const srcRow = card.createDiv({ cls: "gravity-memory-source" });
-      srcRow.appendText("Source: ");
-      const link = srcRow.createEl("a", {
-        text: `[[${bullet.sourceNote}]]`,
-        cls: "gravity-note-link",
+    if (isEditing) {
+      const textarea = card.createEl("textarea", {
+        cls: "gravity-proposal-editor",
+        attr: { rows: "2" },
       });
-      link.addEventListener("click", (e) => {
-        e.preventDefault();
-        void this.plugin.app.workspace.openLinkText(bullet.sourceNote!, "", false);
+      textarea.value = bullet.text;
+
+      const editActions = card.createDiv({ cls: "gravity-proposal-actions" });
+      const saveBtn = editActions.createEl("button", { cls: "mod-cta", text: "Save" });
+      saveBtn.addEventListener("click", async () => {
+        try {
+          await this.plugin.memory.editMemoryBullet(bullet.section, bullet.index, textarea.value);
+          this.editingKey = null;
+          new Notice("Memory bullet updated (origin:user_explicit).");
+          this.render();
+        } catch (err) {
+          new Notice(`Update failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      });
+
+      const cancelBtn = editActions.createEl("button", {
+        cls: "gravity-btn-subtle",
+        text: "Cancel",
+      });
+      cancelBtn.addEventListener("click", () => {
+        this.editingKey = null;
+        this.render();
+      });
+    } else {
+      card.createEl("div", {
+        cls: "gravity-memory-text",
+        text: bullet.contested ? `[CONTESTED] ${bullet.text}` : bullet.text,
+      });
+
+      if (bullet.sourceNote) {
+        const srcRow = card.createDiv({ cls: "gravity-memory-source" });
+        srcRow.appendText("Source: ");
+        const link = srcRow.createEl("a", {
+          text: `[[${bullet.sourceNote}]]`,
+          cls: "gravity-note-link",
+        });
+        link.addEventListener("click", (e) => {
+          e.preventDefault();
+          void this.plugin.app.workspace.openLinkText(bullet.sourceNote!, "", false);
+        });
+      }
+
+      const actions = card.createDiv({ cls: "gravity-proposal-actions" });
+      const editBtn = actions.createEl("button", {
+        cls: "gravity-btn-subtle",
+        text: "Edit",
+      });
+      editBtn.addEventListener("click", () => {
+        this.editingKey = bulletKey;
+        this.render();
+      });
+
+      const pinBtn = actions.createEl("button", {
+        cls: "gravity-btn-subtle",
+        text: bullet.pinned ? "Unpin" : "Pin",
+      });
+      pinBtn.addEventListener("click", async () => {
+        try {
+          await this.plugin.memory.togglePinMemoryBullet(bullet.section, bullet.index);
+          new Notice(bullet.pinned ? "Memory bullet unpinned." : "Memory bullet pinned (exempt from TTL expiry).");
+          this.render();
+        } catch (err) {
+          new Notice(`Pin toggle failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      });
+
+      const deleteBtn = actions.createEl("button", {
+        cls: "gravity-btn-danger",
+        text: "Delete",
+      });
+      deleteBtn.addEventListener("click", async () => {
+        try {
+          await this.plugin.memory.deleteMemoryBullet(bullet.section, bullet.index);
+          new Notice("Memory bullet deleted & archived (origin:user_explicit).");
+          this.render();
+        } catch (err) {
+          new Notice(`Delete failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
       });
     }
   }
