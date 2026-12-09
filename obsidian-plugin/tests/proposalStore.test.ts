@@ -185,4 +185,52 @@ describe("ProposalStore", () => {
     expect(files.get("Templates/Book Note.md")).toContain("{{date}}");
     expect(feedbacks[0].proposalType).toBe("create-template");
   });
+
+  it("snapshots affected notes in stateDir/snapshots/<id>.json before applying mutations", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gravity-prop-snap-"));
+    const store = new ProposalStore(tmp, async () => {});
+
+    let snapshotExistedDuringWrite = false;
+    const files = new Map<string, string>([["Journal.md", "Original body"]]);
+    const adapter: VaultFileAdapter = {
+      readNote: async (p) => files.get(p) ?? null,
+      writeNote: async (p, c) => {
+        snapshotExistedDuringWrite = store.hasSnapshot("snap-1");
+        files.set(p, c);
+      },
+      createNote: async (p, c) => {
+        files.set(p, c);
+      },
+      ensureFolder: async () => {},
+      moveNote: async (from, to) => {
+        const content = files.get(from);
+        if (content === undefined) throw new Error("missing");
+        files.delete(from);
+        files.set(to, content);
+      },
+      patchFrontmatter: async () => {},
+    };
+
+    store.addProposals([
+      {
+        id: "snap-1",
+        type: "append-section",
+        title: "Add summary",
+        rationale: "Helpful footer",
+        confidence: 0.9,
+        targetPath: "Journal.md",
+        operation: { kind: "append", content: "## Summary\nDone." },
+      },
+    ]);
+
+    await store.applyProposal("snap-1", adapter);
+    expect(snapshotExistedDuringWrite).toBe(true);
+
+    const snap = store.getSnapshot("snap-1");
+    expect(snap).not.toBeNull();
+    expect(snap?.operationKind).toBe("append");
+    expect(snap?.entries).toEqual([
+      { path: "Journal.md", existed: true, content: "Original body" },
+    ]);
+  });
 });

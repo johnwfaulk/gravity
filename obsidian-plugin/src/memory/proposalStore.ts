@@ -1,18 +1,25 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { FeedbackRecord, Proposal } from "../types";
+import type { FeedbackRecord, FileSnapshotEntry, Proposal, ProposalSnapshot } from "../types";
 
 export interface VaultFileAdapter {
   readNote(vaultPath: string): Promise<string | null>;
   writeNote(vaultPath: string, content: string): Promise<void>;
   createNote(vaultPath: string, content: string): Promise<void>;
+  deleteNote?(vaultPath: string): Promise<void>;
   ensureFolder(folderPath: string): Promise<void>;
   moveNote(fromPath: string, toPath: string): Promise<void>;
   patchFrontmatter(vaultPath: string, patch: Record<string, unknown>): Promise<void>;
 }
 
+function sanitizeSnapshotId(id: string): string {
+  return id.replace(/[^a-zA-Z0-9._-]/g, "_");
+}
+
 export class ProposalStore {
+  private stateDir: string;
   private storeFile: string;
+  private snapshotsDir: string;
   private proposals: Proposal[] = [];
   private onFeedback: (record: FeedbackRecord) => Promise<void>;
   private listeners = new Set<() => void>();
@@ -22,9 +29,38 @@ export class ProposalStore {
     onFeedback: (record: FeedbackRecord) => Promise<void>
   ) {
     fs.mkdirSync(stateDir, { recursive: true });
+    this.stateDir = stateDir;
     this.storeFile = path.join(stateDir, "proposals.json");
+    this.snapshotsDir = path.join(stateDir, "snapshots");
     this.onFeedback = onFeedback;
     this.load();
+  }
+
+  getSnapshotPath(proposalId: string): string {
+    return path.join(this.snapshotsDir, `${sanitizeSnapshotId(proposalId)}.json`);
+  }
+
+  hasSnapshot(proposalId: string): boolean {
+    return fs.existsSync(this.getSnapshotPath(proposalId));
+  }
+
+  getSnapshot(proposalId: string): ProposalSnapshot | null {
+    const snapPath = this.getSnapshotPath(proposalId);
+    if (!fs.existsSync(snapPath)) return null;
+    try {
+      return JSON.parse(fs.readFileSync(snapPath, "utf8")) as ProposalSnapshot;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveSnapshot(snapshot: ProposalSnapshot): void {
+    fs.mkdirSync(this.snapshotsDir, { recursive: true });
+    fs.writeFileSync(
+      this.getSnapshotPath(snapshot.proposalId),
+      JSON.stringify(snapshot, null, 2),
+      "utf8"
+    );
   }
 
   onChange(listener: () => void): () => void {
@@ -110,13 +146,16 @@ export class ProposalStore {
 
   /**
    * Safely executes a proposal against the vault via Obsidian APIs.
+   * Before writing, moving, creating, or patching anything, snapshots affected notes
+   * (content and path) into the plugin state directory keyed by proposal id.
    * If `editedContent` differs from the proposed content, records an `edited`
    * PRELUDE-style implicit telemetry signal so Gravity learns from the edit delta.
    */
   async applyProposal(
     id: string,
     adapter: VaultFileAdapter,
-    editedContent?: string
+    editedContent?: string,
+    options?: { attachmentMoves?: Array<{ from: string; to: string }> }
   ): Promise<Proposal> {
     const proposal = this.getById(id);
     if (!proposal) {
@@ -133,11 +172,21 @@ export class ProposalStore {
       editedContent !== undefined &&
       editedContent.trim() !== originalContent.trim();
 
+    const snapshotEntries: FileSnapshotEntry[] = [];
+
     if (op.kind === "append") {
       const existing = await adapter.readNote(proposal.targetPath);
       if (existing === null) {
         throw new Error(`Target note not found: ${proposal.targetPath}`);
       }
+      snapshotEntries.push({ path: proposal.targetPath, existed: true, content: existing });
+      this.saveSnapshot({
+        proposalId: proposal.id,
+        takenAt: new Date().toISOString(),
+        operationKind: op.kind,
+        targetPath: proposal.targetPath,
+        entries: snapshotEntries,
+      });
       const sep = existing.endsWith("\n") ? "\n" : "\n\n";
       await adapter.writeNote(proposal.targetPath, existing + sep + effectiveContent);
     } else if (op.kind === "replace") {
@@ -150,14 +199,47 @@ export class ProposalStore {
           `Stale proposal: expected text was no longer found in ${proposal.targetPath}`
         );
       }
+      snapshotEntries.push({ path: proposal.targetPath, existed: true, content: existing });
+      this.saveSnapshot({
+        proposalId: proposal.id,
+        takenAt: new Date().toISOString(),
+        operationKind: op.kind,
+        targetPath: proposal.targetPath,
+        entries: snapshotEntries,
+      });
       const updated = existing.replace(op.search, effectiveContent);
       await adapter.writeNote(proposal.targetPath, updated);
     } else if (op.kind === "frontmatter") {
       if (!op.frontmatterPatch) {
         throw new Error("Frontmatter proposal missing frontmatterPatch");
       }
+      const existing = await adapter.readNote(proposal.targetPath);
+      if (existing === null) {
+        throw new Error(`Target note not found: ${proposal.targetPath}`);
+      }
+      snapshotEntries.push({ path: proposal.targetPath, existed: true, content: existing });
+      this.saveSnapshot({
+        proposalId: proposal.id,
+        takenAt: new Date().toISOString(),
+        operationKind: op.kind,
+        targetPath: proposal.targetPath,
+        entries: snapshotEntries,
+      });
       await adapter.patchFrontmatter(proposal.targetPath, op.frontmatterPatch);
     } else if (op.kind === "create") {
+      const existing = await adapter.readNote(proposal.targetPath);
+      snapshotEntries.push({
+        path: proposal.targetPath,
+        existed: existing !== null,
+        ...(existing !== null ? { content: existing } : {}),
+      });
+      this.saveSnapshot({
+        proposalId: proposal.id,
+        takenAt: new Date().toISOString(),
+        operationKind: op.kind,
+        targetPath: proposal.targetPath,
+        entries: snapshotEntries,
+      });
       const parentDir = path.posix.dirname(proposal.targetPath);
       if (parentDir && parentDir !== ".") {
         await adapter.ensureFolder(parentDir);
@@ -168,11 +250,46 @@ export class ProposalStore {
       if (!dest) {
         throw new Error("Move proposal missing destinationPath");
       }
+      const existing = await adapter.readNote(proposal.targetPath);
+      if (existing === null) {
+        throw new Error(`Target note not found: ${proposal.targetPath}`);
+      }
+      snapshotEntries.push({
+        path: proposal.targetPath,
+        existed: true,
+        content: existing,
+        movedFrom: proposal.targetPath,
+        movedTo: dest,
+      });
+      const attachmentMoves = options?.attachmentMoves ?? [];
+      for (const att of attachmentMoves) {
+        snapshotEntries.push({
+          path: att.from,
+          existed: true,
+          movedFrom: att.from,
+          movedTo: att.to,
+        });
+      }
+      this.saveSnapshot({
+        proposalId: proposal.id,
+        takenAt: new Date().toISOString(),
+        operationKind: op.kind,
+        targetPath: proposal.targetPath,
+        destinationPath: dest,
+        entries: snapshotEntries,
+      });
       const parentDir = path.posix.dirname(dest);
       if (parentDir && parentDir !== ".") {
         await adapter.ensureFolder(parentDir);
       }
       await adapter.moveNote(proposal.targetPath, dest);
+      for (const att of attachmentMoves) {
+        const attDir = path.posix.dirname(att.to);
+        if (attDir && attDir !== ".") {
+          await adapter.ensureFolder(attDir);
+        }
+        await adapter.moveNote(att.from, att.to);
+      }
     } else {
       throw new Error(`Unsupported operation kind: ${String((op as { kind: unknown }).kind)}`);
     }

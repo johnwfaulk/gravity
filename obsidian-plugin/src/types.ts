@@ -48,7 +48,30 @@ export interface ProposalOperation {
   frontmatterPatch?: Record<string, unknown>;
 }
 
-export type ProposalStatus = "pending" | "approved" | "edited" | "rejected" | "failed";
+export type ProposalStatus =
+  | "pending"
+  | "approved"
+  | "edited"
+  | "rejected"
+  | "reverted"
+  | "failed";
+
+export interface FileSnapshotEntry {
+  path: string;
+  existed: boolean;
+  content?: string;
+  movedFrom?: string;
+  movedTo?: string;
+}
+
+export interface ProposalSnapshot {
+  proposalId: string;
+  takenAt: string;
+  operationKind: ProposalOperationKind;
+  targetPath: string;
+  destinationPath?: string;
+  entries: FileSnapshotEntry[];
+}
 
 export interface Proposal {
   id: string;
@@ -61,6 +84,7 @@ export interface Proposal {
   status: ProposalStatus;
   createdAt: string;
   resolvedAt?: string;
+  revertedAt?: string;
   rejectionReason?: string;
   editedContent?: string;
 }
