@@ -8,6 +8,7 @@ import { SynthesisScheduler } from "./scheduler/synthesisScheduler";
 import { GravitySettingTab } from "./settings";
 import { DEFAULT_SETTINGS, type GravitySettings, type Proposal } from "./types";
 import { GRAVITY_VIEW_TYPE, GravityView } from "./ui/gravityView";
+import { DryRunResultModal } from "./ui/modals";
 
 export default class GravityPlugin extends Plugin {
   settings: GravitySettings = DEFAULT_SETTINGS;
@@ -74,6 +75,12 @@ export default class GravityPlugin extends Plugin {
       id: "gravity-run-synthesis",
       name: "Synthesize Recent Notes",
       callback: () => void this.runSynthesisWithNotice(),
+    });
+
+    this.addCommand({
+      id: "gravity-dry-run-synthesis",
+      name: "Dry-Run Synthesis (Preview Without Queueing)",
+      callback: () => void this.runSynthesisWithNotice(undefined, { dryRun: true }),
     });
 
     this.addCommand({
@@ -161,15 +168,33 @@ export default class GravityPlugin extends Plugin {
     return leaf.view instanceof GravityView ? leaf.view : null;
   }
 
-  async runSynthesisWithNotice(focus?: string): Promise<void> {
-    new Notice(focus ? "Gravity: finding links & templates..." : "Gravity: synthesizing vault...");
+  async runSynthesisWithNotice(
+    focus?: string,
+    options?: { dryRun?: boolean }
+  ): Promise<void> {
+    const isDryRun = options?.dryRun ?? this.settings.dryRun;
+    new Notice(
+      isDryRun
+        ? "Gravity: running dry-run synthesis (nothing will be queued)..."
+        : focus
+          ? "Gravity: finding links & templates..."
+          : "Gravity: synthesizing vault..."
+    );
     try {
-      const result = await this.scheduler.runSynthesis(true, focus);
+      const result = await this.scheduler.runSynthesis(true, focus, { dryRun: isDryRun });
       if (!result) {
         new Notice("Gravity: nothing new to synthesize.");
         return;
       }
       const count = result.proposals?.length ?? 0;
+      if (result.dryRun) {
+        new Notice(
+          `Gravity dry run complete: ${count} proposal${count === 1 ? "" : "s"} previewed (nothing queued).`,
+          5000
+        );
+        new DryRunResultModal(this.app, result).open();
+        return;
+      }
       const shapeSuffix = result.vaultShapeInsight ? `\n${result.vaultShapeInsight}` : "";
       new Notice(
         `Gravity synthesis complete: ${count} proposal${count === 1 ? "" : "s"} queued.${shapeSuffix}`,

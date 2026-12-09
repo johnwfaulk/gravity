@@ -123,18 +123,29 @@ export class SynthesisScheduler {
     }
   }
 
-  async runSynthesis(force = true, focus?: string): Promise<SynthesisResult | null> {
+  async runSynthesis(
+    force = true,
+    focus?: string,
+    options?: { dryRun?: boolean }
+  ): Promise<SynthesisResult | null> {
     if (this.running) {
       throw new Error("Gravity is already running a consolidation cycle.");
     }
 
+    const isDryRun = options?.dryRun ?? Boolean(this.deps.getSettings().dryRun);
     const { events, nextCursorLine } = this.deps.journal.readUnprocessedEvents();
     if (!force && events.length === 0) {
       return null;
     }
 
     this.running = true;
-    this.deps.onStatusChange?.(focus ? `Running ${focus}...` : "Synthesizing vault...");
+    this.deps.onStatusChange?.(
+      isDryRun
+        ? "Dry-run synthesizing vault..."
+        : focus
+          ? `Running ${focus}...`
+          : "Synthesizing vault..."
+    );
     try {
       const allNotes = this.deps.listVaultMarkdownPaths().slice(0, 120);
       const recentFeedback = this.deps.memory.readRecentFeedback(15);
@@ -179,6 +190,13 @@ export class SynthesisScheduler {
         jsonSchema: this.deps.getSettings().schemaPathOverride || SYNTHESIS_JSON_SCHEMA,
         timeoutMs: 180_000,
       });
+
+      if (isDryRun) {
+        return {
+          ...result,
+          dryRun: true,
+        };
+      }
 
       if (result.vaultShapeInsight?.trim()) {
         this.deps.memory.saveVaultShapeInsight(result.vaultShapeInsight);

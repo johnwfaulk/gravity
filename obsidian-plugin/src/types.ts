@@ -7,6 +7,7 @@ export interface GravitySettings {
   effort: EffortLevel;
   agentFolder: string;
   synthesisMode: SynthesisMode;
+  dryRun: boolean;
   ignoredFolders: string[];
   enableGitVersioning: boolean;
   schemaPathOverride: string;
@@ -18,6 +19,7 @@ export const DEFAULT_SETTINGS: GravitySettings = {
   effort: "medium",
   agentFolder: "_gravity",
   synthesisMode: "manual",
+  dryRun: false,
   ignoredFolders: [".obsidian", ".trash", "_gravity"],
   enableGitVersioning: false,
   schemaPathOverride: "",
@@ -104,6 +106,7 @@ export interface SynthesisResult {
   digestMarkdown: string;
   memoryUpdates: MemoryUpdate[];
   proposals: Array<Omit<Proposal, "status" | "createdAt">>;
+  dryRun?: boolean;
 }
 
 export interface VaultEventRecord {

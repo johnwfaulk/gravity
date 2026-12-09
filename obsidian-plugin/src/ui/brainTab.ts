@@ -24,6 +24,13 @@ export class BrainTab {
     });
     synthBtn.addEventListener("click", () => void this.plugin.runSynthesisWithNotice());
 
+    const dryRunBtn = actionsRow.createEl("button", {
+      text: "Dry Run",
+    });
+    dryRunBtn.addEventListener("click", () =>
+      void this.plugin.runSynthesisWithNotice(undefined, { dryRun: true })
+    );
+
     const linksTplBtn = actionsRow.createEl("button", {
       text: "Links & Templates",
     });

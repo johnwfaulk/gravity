@@ -106,6 +106,18 @@ export class GravitySettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("Dry-run synthesis mode")
+      .setDesc("When enabled, synthesis previews what would be proposed without queueing proposals, saving memory, or advancing the event cursor.")
+      .addToggle((toggle) =>
+        toggle
+          .setValue(this.plugin.settings.dryRun)
+          .onChange(async (value) => {
+            this.plugin.settings.dryRun = value;
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(containerEl)
       .setName("Ignored folders")
       .setDesc("Comma-separated folder prefixes ignored by the event journal and synthesis.")
       .addText((text) =>
